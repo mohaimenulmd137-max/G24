@@ -13,19 +13,26 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.example.model.AudioTrackInfo
+import com.example.model.ExportResolution
 import com.example.model.VideoProject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.coroutines.coroutineContext
 
 /**
- * Real MP4 Video Exporter using Android MediaCodec (H.264 AVC + AAC Audio) & MediaMuxer.
- * Renders frames offscreen using MapCanvasRenderer for 100% parity with the live preview.
+ * Real MP4 Video Exporter (H.264 AVC + AAC Audio via MediaCodec & MediaMuxer).
+ * Supports 1-second to 60-minute (1 hour) timelines with preloaded real map tiles
+ * and low-memory looped AAC audio muxing.
  */
-class Mp4VideoExporter(private val context: Context) {
+class Mp4VideoExporter(
+    private val context: Context,
+    private val tileEngine: RealMapTileEngine
+) {
 
     data class ExportOutput(
         val cacheFilePath: String,
@@ -41,44 +48,56 @@ class Mp4VideoExporter(private val context: Context) {
         val presentationTimeUs: Long
     )
 
-    private data class PreparedAudioStream(
+    private data class PreparedAudioLoop(
         val format: MediaFormat,
-        val packets: List<EncodedAudioPacket>
+        val packets: List<EncodedAudioPacket>,
+        val clipDurationUs: Long
     )
 
     suspend fun exportProjectToMp4(
         project: VideoProject,
+        fps: Int = 24,
+        resolution: ExportResolution = ExportResolution.HD_720P,
         onProgress: (Float, String) -> Unit
     ): ExportOutput = withContext(Dispatchers.Default) {
-        val width = project.aspectRatio.widthPx
-        val height = project.aspectRatio.heightPx
-        val fps = 30
-        val durationMs = project.totalDurationMs.coerceIn(3_000L, 120_000L)
-        val totalFrames = ((durationMs / 1000.0) * fps).toInt().coerceAtLeast(30)
-        val frameDurationUs = 1_000_000L / fps
+        val width = ((project.aspectRatio.widthPx * resolution.scaleFactor).toInt() / 16) * 16
+        val height = ((project.aspectRatio.heightPx * resolution.scaleFactor).toInt() / 16) * 16
+        val safeFps = fps.coerceIn(10, 30)
+        val durationMs = project.totalDurationMs.coerceIn(1_000L, 3_600_000L)
+        val totalFrames = ((durationMs / 1000.0) * safeFps).toInt().coerceAtLeast(safeFps)
+        val frameDurationUs = 1_000_000L / safeFps
 
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val safeTitle = project.title.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24).ifBlank { "GeoMotion" }
         val outFile = File(exportDir, "${safeTitle}_${System.currentTimeMillis()}.mp4")
         if (outFile.exists()) outFile.delete()
 
-        // 1. Pre-encode AAC audio track if attached
-        var preparedAudio: PreparedAudioStream? = null
+        // 1. Preload real map tiles along the route so exported frames show real Satellite/Street imagery
+        onProgress(0.02f, "Caching real map tiles...")
+        tileEngine.preloadProjectTiles(project, onProgress)
+        coroutineContext.ensureActive()
+
+        // 2. Pre-encode one loop cycle of audio (max 3 min cycle) -> O(1) RAM even for 1-hour video!
+        var preparedAudio: PreparedAudioLoop? = null
         val audioTrack = project.audioTrack
         if (audioTrack != null && File(audioTrack.localFilePath).exists()) {
-            onProgress(0.05f, "Encoding audio track...")
+            onProgress(0.14f, "Preparing AAC audio track...")
             preparedAudio = runCatching {
-                encodeAudioToAac(audioTrack, durationMs)
+                encodeAudioLoopCycle(audioTrack, minOf(durationMs, 180_000L))
             }.getOrNull()
         }
 
-        // 2. Configure H.264 MediaCodec Video Encoder with Surface Input
-        onProgress(0.12f, "Initializing H.264 video encoder...")
+        onProgress(0.18f, "Initializing H.264 encoder (${width}x${height} @ ${safeFps}fps)...")
+        val bitRate = when (resolution) {
+            ExportResolution.FAST_540P -> 2_200_000
+            ExportResolution.HD_720P -> 3_800_000
+            ExportResolution.FHD_1080P -> 6_500_000
+        }
         val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, safeFps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         }
 
         val videoCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
@@ -92,13 +111,11 @@ class Mp4VideoExporter(private val context: Context) {
         var muxerStarted = false
         var writtenVideoFrames = 0L
 
-        val renderer = MapCanvasRenderer()
+        val renderer = MapCanvasRenderer(tileEngine)
         val bufferInfo = MediaCodec.BufferInfo()
 
         fun drainVideoEncoder(endOfStream: Boolean) {
-            if (endOfStream) {
-                videoCodec.signalEndOfInputStream()
-            }
+            if (endOfStream) videoCodec.signalEndOfInputStream()
             while (true) {
                 val outIdx = videoCodec.dequeueOutputBuffer(bufferInfo, if (endOfStream) 10_000L else 0L)
                 if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
@@ -124,16 +141,14 @@ class Mp4VideoExporter(private val context: Context) {
                         writtenVideoFrames++
                     }
                     videoCodec.releaseOutputBuffer(outIdx, false)
-                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        break
-                    }
+                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
                 }
             }
         }
 
         try {
-            // 3. Render & encode every frame
             for (frameIdx in 0 until totalFrames) {
+                coroutineContext.ensureActive()
                 val frameTimeMs = ((frameIdx.toLong() * durationMs) / totalFrames)
                 val canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     inputSurface.lockHardwareCanvas()
@@ -146,7 +161,8 @@ class Mp4VideoExporter(private val context: Context) {
                         width = width.toFloat(),
                         height = height.toFloat(),
                         project = project,
-                        timeMs = frameTimeMs
+                        timeMs = frameTimeMs,
+                        isExportMode = true
                     )
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
@@ -154,37 +170,45 @@ class Mp4VideoExporter(private val context: Context) {
 
                 drainVideoEncoder(endOfStream = false)
 
-                if (frameIdx % 5 == 0 || frameIdx == totalFrames - 1) {
-                    val p = 0.15f + 0.72f * (frameIdx.toFloat() / totalFrames)
+                if (frameIdx % 6 == 0 || frameIdx == totalFrames - 1) {
+                    val p = 0.20f + 0.68f * (frameIdx.toFloat() / totalFrames)
                     onProgress(p, "Rendering frame ${frameIdx + 1}/$totalFrames")
                 }
             }
 
-            onProgress(0.88f, "Finalizing video stream...")
+            onProgress(0.90f, "Finalizing video stream...")
             drainVideoEncoder(endOfStream = true)
 
-            // 4. Write pre-encoded AAC audio packets
-            if (muxerStarted && audioTrackIdx >= 0 && preparedAudio != null) {
-                onProgress(0.92f, "Muxing synced audio track...")
-                for (pkt in preparedAudio.packets) {
-                    val buf = ByteBuffer.wrap(pkt.data)
-                    val info = MediaCodec.BufferInfo().apply {
-                        set(0, pkt.data.size, pkt.presentationTimeUs, pkt.flags)
+            if (muxerStarted && audioTrackIdx >= 0 && preparedAudio != null && preparedAudio.clipDurationUs > 0L) {
+                onProgress(0.93f, "Muxing synced audio track...")
+                val targetTotalUs = durationMs * 1000L
+                var loopOffsetUs = 0L
+                while (loopOffsetUs < targetTotalUs) {
+                    coroutineContext.ensureActive()
+                    for (pkt in preparedAudio.packets) {
+                        val pts = loopOffsetUs + pkt.presentationTimeUs
+                        if (pts >= targetTotalUs) break
+                        val buf = ByteBuffer.wrap(pkt.data)
+                        val info = MediaCodec.BufferInfo().apply {
+                            set(0, pkt.data.size, pts, pkt.flags)
+                        }
+                        muxer.writeSampleData(audioTrackIdx, buf, info)
                     }
-                    muxer.writeSampleData(audioTrackIdx, buf, info)
+                    loopOffsetUs += preparedAudio.clipDurationUs
                 }
             }
+        } catch (e: Exception) {
+            if (outFile.exists()) outFile.delete()
+            throw e
         } finally {
             runCatching { videoCodec.stop() }
             runCatching { videoCodec.release() }
             runCatching { inputSurface.release() }
-            if (muxerStarted) {
-                runCatching { muxer.stop() }
-            }
+            if (muxerStarted) runCatching { muxer.stop() }
             runCatching { muxer.release() }
         }
 
-        onProgress(0.96f, "Saving to device Movies/GeoMotion...")
+        onProgress(0.97f, "Saving to device Movies/GeoMotion...")
         val galleryUri = saveToMediaStore(outFile, "${safeTitle}_${System.currentTimeMillis()}.mp4")
         val shareUri = FileProvider.getUriForFile(
             context,
@@ -203,14 +227,12 @@ class Mp4VideoExporter(private val context: Context) {
         )
     }
 
-    private fun encodeAudioToAac(track: AudioTrackInfo, targetDurationMs: Long): PreparedAudioStream? {
-        // Decode source audio to mono/stereo 44100Hz PCM chunks, then encode to AAC
-        val pcmSamples = decodeAudioToMono44kPcm(track.localFilePath, targetDurationMs) ?: return null
+    private fun encodeAudioLoopCycle(track: AudioTrackInfo, maxCycleMs: Long): PreparedAudioLoop? {
+        val pcmSamples = decodeAudioToMono44kPcm(track.localFilePath, maxCycleMs) ?: return null
         if (pcmSamples.isEmpty()) return null
 
         val sampleRate = 44100
-        val channels = 1
-        val aacFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
+        val aacFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
@@ -242,9 +264,7 @@ class Mp4VideoExporter(private val context: Context) {
                             val maxSamples = minOf(buf.capacity() / 2, totalSamples - sampleCursor)
                             val ptsUs = (sampleCursor.toLong() * 1_000_000L) / sampleRate
                             val ordered = buf.order(ByteOrder.LITTLE_ENDIAN)
-                            for (i in 0 until maxSamples) {
-                                ordered.putShort(pcmSamples[sampleCursor + i])
-                            }
+                            for (i in 0 until maxSamples) ordered.putShort(pcmSamples[sampleCursor + i])
                             sampleCursor += maxSamples
                             encoder.queueInputBuffer(inIdx, 0, maxSamples * 2, ptsUs, 0)
                         }
@@ -264,9 +284,7 @@ class Mp4VideoExporter(private val context: Context) {
                         packets.add(EncodedAudioPacket(bytes, info.flags, info.presentationTimeUs))
                     }
                     encoder.releaseOutputBuffer(outIdx, false)
-                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        outputDone = true
-                    }
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
                 }
             }
         } finally {
@@ -275,10 +293,11 @@ class Mp4VideoExporter(private val context: Context) {
         }
 
         val finalFormat = outputFormat ?: return null
-        return if (packets.isNotEmpty()) PreparedAudioStream(finalFormat, packets) else null
+        val clipDurUs = (totalSamples.toLong() * 1_000_000L) / sampleRate
+        return if (packets.isNotEmpty()) PreparedAudioLoop(finalFormat, packets, clipDurUs) else null
     }
 
-    private fun decodeAudioToMono44kPcm(filePath: String, targetDurationMs: Long): ShortArray? {
+    private fun decodeAudioToMono44kPcm(filePath: String, maxCycleMs: Long): ShortArray? {
         val extractor = MediaExtractor()
         val decoded = mutableListOf<Short>()
         var srcRate = 44100
@@ -307,7 +326,7 @@ class Mp4VideoExporter(private val context: Context) {
             val info = MediaCodec.BufferInfo()
             var inDone = false
             var outDone = false
-            val maxSrcSamples = ((targetDurationMs / 1000.0) * srcRate).toInt() + srcRate
+            val maxSrcSamples = ((maxCycleMs / 1000.0) * srcRate).toInt() + srcRate
 
             while (!outDone && decoded.size < maxSrcSamples) {
                 if (!inDone) {
@@ -324,7 +343,6 @@ class Mp4VideoExporter(private val context: Context) {
                         }
                     }
                 }
-
                 val outIdx = decoder.dequeueOutputBuffer(info, 5_000L)
                 if (outIdx >= 0) {
                     val buf = decoder.getOutputBuffer(outIdx)
@@ -340,9 +358,7 @@ class Mp4VideoExporter(private val context: Context) {
                         }
                     }
                     decoder.releaseOutputBuffer(outIdx, false)
-                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        outDone = true
-                    }
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outDone = true
                 } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inDone) {
                     break
                 }
@@ -356,12 +372,11 @@ class Mp4VideoExporter(private val context: Context) {
         }
 
         if (decoded.isEmpty()) return null
-        val targetTotal = ((targetDurationMs / 1000.0) * 44100).toInt().coerceAtLeast(44100)
+        val targetTotal = ((decoded.size.toDouble() / srcRate) * 44100.0).toInt().coerceAtLeast(44100)
         val out = ShortArray(targetTotal)
         val ratio = srcRate.toDouble() / 44100.0
         for (i in 0 until targetTotal) {
-            val srcPos = ((i * ratio).toInt()) % decoded.size
-            out[i] = decoded[srcPos]
+            out[i] = decoded[(i * ratio).toInt().coerceIn(0, decoded.lastIndex)]
         }
         return out
     }
@@ -379,9 +394,7 @@ class Mp4VideoExporter(private val context: Context) {
             val resolver = context.contentResolver
             val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
             resolver.openOutputStream(uri)?.use { out ->
-                FileInputStream(sourceFile).use { input ->
-                    input.copyTo(out)
-                }
+                FileInputStream(sourceFile).use { input -> input.copyTo(out) }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 values.clear()

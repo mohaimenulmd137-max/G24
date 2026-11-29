@@ -1,14 +1,16 @@
 package com.example.engine
 
 import com.example.data.PlaceEntry
+import com.example.data.WorldAtlasData
 import com.example.data.WorldPlaces
+import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.AudioTrackInfo
 import com.example.model.DecisionReport
-import com.example.model.MapKeyframe
 import com.example.model.MapStyle
 import com.example.model.MarkerStyle
 import com.example.model.RouteStyle
+import com.example.model.SceneType
 import com.example.model.TransitionStyle
 import com.example.model.VideoProject
 import java.util.UUID
@@ -21,9 +23,9 @@ import kotlin.math.sqrt
 
 /**
  * 100% Self-Contained In-App Intelligent Decision Engine.
- * Understands Bengali, English, and Banglish text or voice transcripts,
- * auto-corrects spelling/phonetic mistakes, infers cinematography & duration,
- * and choreographs beat-synced map animation timelines with zero external APIs.
+ * Supports multi-scene sequential Bengali/English/Banglish prompts,
+ * exact per-scene durations (1 sec up to 60 min / 1 hour), blank pauses,
+ * country highlights, typo/phonetic self-correction, and beat-sync alignment.
  */
 object InAppDecisionEngine {
 
@@ -34,20 +36,23 @@ object InAppDecisionEngine {
 
     private val stopConnectors = setOf(
         "to", "then", "and", "via", "towards", "into", "from",
-        "থেকে", "হয়ে", "হয়ে", "তারপর", "এবং", "ও", "দিয়ে", "দিয়ে", "থেকে", "যাবে", "যাও", "পর্যন্ত"
+        "থেকে", "হয়ে", "হয়ে", "তারপর", "এরপর", "এবং", "ও", "দিয়ে", "দিয়ে", "যাবে", "যাও", "পর্যন্ত"
     )
 
     private val noiseWords = setOf(
         "make", "create", "build", "generate", "show", "video", "map", "animation", "animated",
         "travel", "trip", "tour", "journey", "route", "path", "please", "pls", "a", "an", "the",
         "with", "for", "me", "my", "in", "on", "of", "sec", "secs", "second", "seconds", "min",
-        "minute", "minutes", "s", "m", "fast", "slow", "cinematic", "beat", "sync", "synced",
-        "dark", "night", "satellite", "blueprint", "vintage", "neon", "cyber", "reels", "shorts",
-        "vertical", "square", "landscape", "orbit", "drone", "fly", "zoom", "track",
+        "mins", "minute", "minutes", "hour", "hours", "hr", "hrs", "s", "m", "h",
+        "fast", "slow", "cinematic", "beat", "sync", "synced", "highlight", "country", "orbit",
+        "dark", "night", "satellite", "street", "topo", "terrain", "atlas", "reels", "shorts",
+        "vertical", "square", "landscape", "drone", "fly", "zoom", "track", "blank", "pause", "nothing",
+        "title", "card", "text",
         "আমাকে", "একটা", "একটি", "ভিডিও", "ম্যাপ", "অ্যানিমেশন", "বানাও", "তৈরি", "করো", "দাও",
-        "দেখাও", "সুন্দর", "ভালো", "সেকেন্ড", "সেকেন্ডে", "মিনিট", "মিনিটে", "দ্রুত", "স্লো",
-        "রাত", "ডার্ক", "স্যাটেলাইট", "ভ্রমণ", "রুট", "বিট", "সিঙ্ক", "অডিও", "সহ", "সাথে",
-        "দিয়ে", "দিয়ে", "করতে", "চাই", "যাত্রা", "শহর", "দেশ", "স্থান", "সব", "পৃথিবীর"
+        "দেখাও", "সুন্দর", "ভালো", "সেকেন্ড", "সেকেন্ডে", "মিনিট", "মিনিটে", "ঘন্টা", "ঘণ্টা",
+        "দ্রুত", "স্লো", "রাত", "ডার্ক", "স্যাটেলাইট", "ভ্রমণ", "রুট", "বিট", "সিঙ্ক", "অডিও",
+        "সহ", "সাথে", "দিয়ে", "দিয়ে", "করতে", "চাই", "যাত্রা", "শহর", "দেশ", "স্থান", "সব",
+        "পৃথিবীর", "প্রথমে", "হাইলাইট", "বিরতি", "কিছু", "দেখাবে", "না", "ফাঁকা"
     )
 
     fun analyzeAndBuildProject(
@@ -58,88 +63,255 @@ object InAppDecisionEngine {
         val normalized = normalizeBengaliDigits(rawPrompt.trim())
         val lower = normalized.lowercase()
 
-        // 1. Detect Map Style from natural keywords
         val inferredStyle = inferMapStyle(lower, currentProject.mapStyle)
-
-        // 2. Detect Aspect Ratio
         val inferredAspect = inferAspectRatio(lower, currentProject.aspectRatio)
-
-        // 3. Detect Pacing / Transition / Mood
         val (inferredTransition, moodLabel, beatSyncRequested) = inferMoodAndMotion(lower)
 
-        // 4. Extract custom duration if mentioned (supports Bengali & English)
-        val explicitDurationMs = extractDurationMs(lower)
-
-        // 5. Extract ordered places with typo & phonetic auto-correction
         val corrections = mutableListOf<String>()
-        val extractedStops = extractOrderedPlaces(normalized, corrections)
 
-        val finalStops: List<PlaceEntry> = when {
-            extractedStops.size >= 2 -> extractedStops
-            extractedStops.size == 1 -> {
-                val target = extractedStops.first()
-                if (target.category == "Country" || target.category == "Globe") {
-                    corrections.add("Expanded ${target.nameEn} into scenic multi-stop expedition")
-                    curatedFallbackRoute(lower)
-                } else {
-                    // Single city/landmark: dramatic regional zoom-in + orbital showcase!
-                    listOf(
-                        target.copy(
-                            nameEn = "${target.nameEn} Overview",
-                            defaultZoom = (target.defaultZoom - 5.5f).coerceAtLeast(3.2f)
-                        ),
-                        target
+        // Split sequential clauses if user described step-by-step scenes ("তারপর", "এরপর", "then")
+        val clauses = normalized
+            .split(Regex("""(?i)\s*(?:তারপর|এরপর|\bthen\b|;|।)\s*"""))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+
+        val builtScenes = mutableListOf<AnimationScene>()
+
+        if (clauses.size >= 2) {
+            for (clause in clauses) {
+                val cLower = clause.lowercase()
+                val clauseDuration = extractDurationMs(cLower)
+                val clauseStyle = inferMapStyleOrNull(cLower)
+
+                // Check if clause asks for Blank / Nothing ("কিছু দেখাবে না", "blank", "pause")
+                if (isBlankClause(cLower)) {
+                    builtScenes.add(
+                        AnimationScene(
+                            sceneType = SceneType.BLANK_PAUSE,
+                            placeName = "Pause / Blank",
+                            subtitle = "Silent Interval",
+                            lat = builtScenes.lastOrNull()?.lat ?: 23.8103,
+                            lon = builtScenes.lastOrNull()?.lon ?: 90.4125,
+                            zoom = builtScenes.lastOrNull()?.zoom ?: 6f,
+                            durationMs = (clauseDuration ?: 2_000L).coerceIn(1_000L, 3_600_000L),
+                            transitionMs = 300L,
+                            mapStyleOverride = clauseStyle,
+                            accentColorHex = (clauseStyle ?: inferredStyle).accentHex
+                        )
+                    )
+                    continue
+                }
+
+                // Check if clause asks for a Title Card
+                if (isTitleClause(cLower) && extractOrderedPlaces(clause, mutableListOf()).isEmpty()) {
+                    builtScenes.add(
+                        AnimationScene(
+                            sceneType = SceneType.TEXT_TITLE_CARD,
+                            placeName = clause.take(40),
+                            subtitle = "Chapter Title",
+                            lat = builtScenes.lastOrNull()?.lat ?: 23.8103,
+                            lon = builtScenes.lastOrNull()?.lon ?: 90.4125,
+                            zoom = builtScenes.lastOrNull()?.zoom ?: 6f,
+                            durationMs = (clauseDuration ?: 4_000L).coerceIn(1_000L, 3_600_000L),
+                            transitionMs = 600L,
+                            mapStyleOverride = clauseStyle,
+                            accentColorHex = (clauseStyle ?: inferredStyle).accentHex
+                        )
+                    )
+                    continue
+                }
+
+                val clausePlaces = extractOrderedPlaces(clause, corrections)
+                if (clausePlaces.isNotEmpty()) {
+                    val requestedClauseDur = (clauseDuration ?: (clausePlaces.size * 4_500L))
+                        .coerceIn(1_000L, 3_600_000L)
+                    val baseDur = (requestedClauseDur / clausePlaces.size).coerceIn(1_000L, 3_600_000L)
+                    val remainderMs = (requestedClauseDur - baseDur * clausePlaces.size).coerceAtLeast(0L)
+                    clausePlaces.forEachIndexed { idx, place ->
+                        val stopDur = if (idx == clausePlaces.lastIndex) (baseDur + remainderMs).coerceIn(1_000L, 3_600_000L) else baseDur
+                        val isCountry = place.category == "Country" || cLower.contains("highlight") || cLower.contains("হাইলাইট")
+                        val isOrbit = cLower.contains("orbit") || cLower.contains("360") || cLower.contains("অরবিট")
+                        val type = when {
+                            isOrbit -> SceneType.ORBIT_360
+                            isCountry && WorldAtlasData.countryHighlights.containsKey(place.nameEn) ->
+                                SceneType.COUNTRY_HIGHLIGHT
+                            idx > 0 || builtScenes.isNotEmpty() -> SceneType.ROUTE_JOURNEY
+                            else -> SceneType.FLY_TO_PLACE
+                        }
+                        builtScenes.add(
+                            AnimationScene(
+                                sceneType = type,
+                                placeName = place.nameEn,
+                                subtitle = if (place.nameBn != place.nameEn) "${place.nameBn} • ${place.country}" else place.country,
+                                lat = place.lat,
+                                lon = place.lon,
+                                zoom = place.defaultZoom,
+                                bearing = if (isOrbit) 45f else 0f,
+                                durationMs = stopDur,
+                                transitionMs = minOf(1_500L, stopDur / 2),
+                                transition = inferredTransition,
+                                markerStyle = MarkerStyle.entries[builtScenes.size % MarkerStyle.entries.size],
+                                mapStyleOverride = clauseStyle,
+                                highlightCountry = if (type == SceneType.COUNTRY_HIGHLIGHT) place.nameEn else null,
+                                accentColorHex = (clauseStyle ?: inferredStyle).accentHex
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Single-clause parsing fallback
+        if (builtScenes.isEmpty()) {
+            val explicitDurationMs = extractDurationMs(lower)
+            val extractedStops = extractOrderedPlaces(normalized, corrections)
+
+            if (isBlankClause(lower) && extractedStops.isEmpty()) {
+                builtScenes.add(
+                    AnimationScene(
+                        sceneType = SceneType.BLANK_PAUSE,
+                        placeName = "Pause / Blank",
+                        subtitle = "Clean Black Screen",
+                        lat = 23.8103,
+                        lon = 90.4125,
+                        zoom = 6f,
+                        durationMs = (explicitDurationMs ?: 3_000L).coerceIn(1_000L, 3_600_000L),
+                        transitionMs = 300L
+                    )
+                )
+            } else {
+                val finalStops = when {
+                    extractedStops.size >= 2 -> extractedStops
+                    extractedStops.size == 1 -> {
+                        val target = extractedStops.first()
+                        if (target.category == "Country" && !lower.contains("only") &&
+                            (lower.contains("ভ্রমণ") || lower.contains("tour") || lower.contains("trip"))
+                        ) {
+                            corrections.add("Expanded ${target.nameEn} into scenic multi-stop expedition")
+                            curatedFallbackRoute(lower)
+                        } else {
+                            listOf(target)
+                        }
+                    }
+                    else -> {
+                        corrections.add("Curated Iconic Expedition selected")
+                        curatedFallbackRoute(lower)
+                    }
+                }
+
+                val totalDur = explicitDurationMs
+                    ?: audioTrack?.durationMs?.coerceIn(8_000L, 3_600_000L)
+                    ?: (finalStops.size * 4_500L).coerceIn(4_000L, 60_000L)
+
+                val baseDur = (totalDur / finalStops.size.coerceAtLeast(1)).coerceIn(1_000L, 3_600_000L)
+                val remainderMs = (totalDur - baseDur * finalStops.size).coerceAtLeast(0L)
+                finalStops.forEachIndexed { idx, place ->
+                    val stopDur = if (idx == finalStops.lastIndex) (baseDur + remainderMs).coerceIn(1_000L, 3_600_000L) else baseDur
+                    val type = when {
+                        place.category == "Country" && WorldAtlasData.countryHighlights.containsKey(place.nameEn) ->
+                            SceneType.COUNTRY_HIGHLIGHT
+                        idx == 0 -> SceneType.FLY_TO_PLACE
+                        else -> SceneType.ROUTE_JOURNEY
+                    }
+                    builtScenes.add(
+                        AnimationScene(
+                            sceneType = type,
+                            placeName = place.nameEn,
+                            subtitle = if (place.nameBn != place.nameEn) "${place.nameBn} • ${place.country}" else place.country,
+                            lat = place.lat,
+                            lon = place.lon,
+                            zoom = place.defaultZoom,
+                            bearing = if (inferredTransition == TransitionStyle.ORBIT_SWEEP) ((idx * 30f) - 20f) else 0f,
+                            durationMs = stopDur,
+                            transitionMs = minOf(1_600L, stopDur / 2),
+                            transition = inferredTransition,
+                            markerStyle = MarkerStyle.entries[idx % MarkerStyle.entries.size],
+                            highlightCountry = if (type == SceneType.COUNTRY_HIGHLIGHT) place.nameEn else null,
+                            accentColorHex = inferredStyle.accentHex
+                        )
                     )
                 }
             }
-            else -> {
-                corrections.add("No city typed → Curated Iconic Expedition selected")
-                curatedFallbackRoute(lower)
-            }
         }
 
-        // 6. Compute total duration
-        val totalDurationMs = explicitDurationMs
-            ?: audioTrack?.durationMs?.coerceIn(8_000L, 90_000L)
-            ?: (finalStops.size * 4_500L).coerceIn(10_000L, 45_000L)
-
-        // 7. Build intelligent keyframes with distance-aware zoom & bearing sweeps
-        val keyframes = buildChoreographedKeyframes(
-            stops = finalStops,
-            totalDurationMs = totalDurationMs,
-            transition = inferredTransition,
-            accentHex = inferredStyle.accentHex,
-            audioTrack = if (beatSyncRequested || currentProject.beatSyncEnabled) audioTrack else null
-        )
-
-        val routeTitle = if (extractedStops.isNotEmpty()) {
-            extractedStops.joinToString(" → ") { it.nameEn }
+        // Enforce 1-hour total cap cleanly
+        val cappedScenes = enforceOneHourCap(builtScenes)
+        val syncedScenes = if ((beatSyncRequested || currentProject.beatSyncEnabled) && audioTrack != null) {
+            snapScenesToBeats(cappedScenes, audioTrack.beatTimestampsMs)
         } else {
-            "GeoMotion Auto Expedition"
+            cappedScenes
         }
+
+        val routeTitle = syncedScenes
+            .filter { it.sceneType != SceneType.BLANK_PAUSE }
+            .joinToString(" → ") { it.placeName }
+            .ifBlank { "GeoMotion Sequence" }
 
         val updatedProject = currentProject.copy(
-            title = routeTitle.take(40),
-            totalDurationMs = totalDurationMs,
+            title = routeTitle.take(42),
             mapStyle = inferredStyle,
             aspectRatio = inferredAspect,
-            routeStyle = if (finalStops.size >= 2) RouteStyle.GREAT_CIRCLE_ARC else RouteStyle.NONE,
+            routeStyle = if (syncedScenes.size >= 2) RouteStyle.GREAT_CIRCLE_ARC else RouteStyle.NONE,
             beatSyncEnabled = beatSyncRequested || currentProject.beatSyncEnabled,
-            keyframes = keyframes,
+            scenes = syncedScenes,
             audioTrack = audioTrack,
             lastModifiedMs = System.currentTimeMillis()
         )
 
-        val summary = "${finalStops.size} stops • ${totalDurationMs / 1000}s • ${inferredStyle.displayName} • $moodLabel"
         val report = DecisionReport(
             originalPrompt = rawPrompt,
-            understoodSummary = summary,
+            understoodSummary = "${syncedScenes.size} scenes • ${com.example.model.formatDurationHms(updatedProject.totalDurationMs)} • ${inferredStyle.displayName}",
             correctionsApplied = corrections.distinct(),
             detectedMood = moodLabel,
-            stopCount = finalStops.size
+            stopCount = syncedScenes.size
         )
 
         return GenerationResult(updatedProject, report)
+    }
+
+    private fun enforceOneHourCap(scenes: List<AnimationScene>): List<AnimationScene> {
+        var remaining = 3_600_000L
+        val out = mutableListOf<AnimationScene>()
+        for (s in scenes) {
+            if (remaining < 1_000L) break
+            val dur = s.durationMs.coerceIn(1_000L, remaining)
+            out.add(s.copy(durationMs = dur))
+            remaining -= dur
+        }
+        return out
+    }
+
+    private fun isBlankClause(lower: String): Boolean =
+        listOf("কিছু দেখাবে না", "কিছুই দেখাবে না", "ফাঁকা", "blank", "black screen", "nothing", "pause")
+            .any { lower.contains(it) }
+
+    private fun isTitleClause(lower: String): Boolean =
+        listOf("টাইটেল", "লেখা দেখাও", "title", "chapter", "text card")
+            .any { lower.contains(it) }
+
+    fun snapScenesToBeats(
+        scenes: List<AnimationScene>,
+        beatsMs: List<Long>
+    ): List<AnimationScene> {
+        if (scenes.size <= 1 || beatsMs.isEmpty()) return scenes
+        // Only beat-snap scenes under 30s so long 5-min/1-hr educational/documentary scenes keep exact timing!
+        val result = mutableListOf<AnimationScene>()
+        var runningTime = 0L
+        for (scene in scenes) {
+            if (scene.durationMs > 30_000L) {
+                result.add(scene)
+                runningTime += scene.durationMs
+                continue
+            }
+            val targetEnd = runningTime + scene.durationMs
+            val nearestEnd = beatsMs
+                .filter { it in (runningTime + 900L)..(targetEnd + 900L) }
+                .minByOrNull { abs(it - targetEnd) }
+            val newDur = if (nearestEnd != null) (nearestEnd - runningTime).coerceAtLeast(1_000L) else scene.durationMs
+            result.add(scene.copy(durationMs = newDur))
+            runningTime += newDur
+        }
+        return result
     }
 
     private fun extractOrderedPlaces(
@@ -147,8 +319,6 @@ object InAppDecisionEngine {
         corrections: MutableList<String>
     ): List<PlaceEntry> {
         val found = mutableListOf<PlaceEntry>()
-
-        // Check for raw coordinates in prompt e.g. "23.81, 90.41"
         val coordRegex = Regex("""(-?\d{1,2}\.\d{2,6})\s*[, ]\s*(-?\d{1,3}\.\d{2,6})""")
         coordRegex.findAll(input).forEachIndexed { idx, match ->
             val lat = match.groupValues[1].toDoubleOrNull()
@@ -168,7 +338,6 @@ object InAppDecisionEngine {
             }
         }
 
-        // Split into segments around connectors/punctuation so order is strictly preserved
         val cleaned = input
             .replace("->", " , ")
             .replace("→", " , ")
@@ -183,13 +352,11 @@ object InAppDecisionEngine {
             .map { it.trim().trim('.', '!', '?', '"', '\'', '(', ')') }
             .filter { it.isNotEmpty() }
 
-        // Remove duration tokens like "15s", "30", "20sec"
         val filteredTokens = rawTokens.filter { tok ->
             val lower = tok.lowercase()
-            !lower.matches(Regex("""^\d+[sm]?$""")) && lower !in noiseWords
+            !lower.matches(Regex("""^\d+[smh]?$""")) && lower !in noiseWords
         }
 
-        // Sliding window n-gram matching (3-word -> 2-word -> 1-word)
         var i = 0
         while (i < filteredTokens.size) {
             val tokLower = filteredTokens[i].lowercase()
@@ -229,7 +396,6 @@ object InAppDecisionEngine {
         val q = phrase.trim().lowercase()
         if (q.length < 2) return null
 
-        // 1. Exact match on English, Bengali, or known aliases
         for (place in WorldPlaces.allPlaces) {
             if (place.nameEn.lowercase() == q || place.nameBn.lowercase() == q) {
                 return place to false
@@ -242,7 +408,6 @@ object InAppDecisionEngine {
 
         if (!allowFuzzy || q.length < 3) return null
 
-        // 2. Phonetic + Damerau-Levenshtein fuzzy correction
         val qPhonetic = phoneticSkeleton(q)
         var bestPlace: PlaceEntry? = null
         var bestScore = Int.MAX_VALUE
@@ -274,10 +439,6 @@ object InAppDecisionEngine {
         return bestPlace?.let { it to true }
     }
 
-    /**
-     * Phonetic skeleton that handles common English/Banglish/Bengali sound substitutions
-     * (e.g., ph->f, c/k/q->k, z/j->j, oo->u, ee->i, double letters collapsed).
-     */
     private fun phoneticSkeleton(input: String): String {
         val s = input.lowercase()
             .replace("'", "")
@@ -302,33 +463,54 @@ object InAppDecisionEngine {
         return sb.toString()
     }
 
-    private fun extractDurationMs(lower: String): Long? {
+    /**
+     * Extracts combined hours + minutes + seconds up to 1 hour (3,600,000 ms).
+     * Supports inputs like "5 মিনিট 2 সেকেন্ড", "1 hour", "30s", "2m 15s".
+     */
+    fun extractDurationMs(lower: String): Long? {
+        var totalMs = 0L
+        var matchedAny = false
+
+        val hourRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h|ঘন্টা|ঘণ্টা)(?=$|[\s.,!?;।])""")
+        hourRegex.find(lower)?.let {
+            val h = it.groupValues[1].toDoubleOrNull() ?: 0.0
+            totalMs += (h * 3_600_000.0).toLong()
+            matchedAny = true
+        }
+
         val minRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m|মিনিটে?)(?=$|[\s.,!?;।])""")
-        minRegex.find(lower)?.let { m ->
-            val mins = m.groupValues[1].toDoubleOrNull() ?: return@let
-            return (mins * 60_000.0).toLong().coerceIn(5_000L, 120_000L)
+        minRegex.find(lower)?.let {
+            val m = it.groupValues[1].toDoubleOrNull() ?: 0.0
+            totalMs += (m * 60_000.0).toLong()
+            matchedAny = true
         }
+
         val secRegex = Regex("""(\d+)\s*(?:seconds?|secs?|s|সেকেন্ডে?)(?=$|[\s.,!?;।])""")
-        secRegex.find(lower)?.let { m ->
-            val secs = m.groupValues[1].toLongOrNull() ?: return@let
-            return (secs * 1_000L).coerceIn(5_000L, 120_000L)
+        secRegex.find(lower)?.let {
+            val s = it.groupValues[1].toLongOrNull() ?: 0L
+            totalMs += s * 1_000L
+            matchedAny = true
         }
-        return null
+
+        return if (matchedAny) totalMs.coerceIn(1_000L, 3_600_000L) else null
     }
 
-    private fun inferMapStyle(lower: String, fallback: MapStyle): MapStyle = when {
-        listOf("satellite", "earth", "terrain", "green", "nature", "স্যাটেলাইট", "সবুজ", "প্রকৃতি")
-            .any { lower.contains(it) } -> MapStyle.SATELLITE_TOPO
-        listOf("blueprint", "cad", "blue", "technical", "ব্লুপ্রিন্ট", "নীল")
-            .any { lower.contains(it) } -> MapStyle.BLUEPRINT_PRO
-        listOf("vintage", "classic", "retro", "old", "atlas", "ভিন্টেজ", "পুরনো")
-            .any { lower.contains(it) } -> MapStyle.VINTAGE_ATLAS
-        listOf("neon", "cyber", "synth", "futuristic", "নিওন", "সাইবার")
-            .any { lower.contains(it) } -> MapStyle.NEON_CYBER
+    private fun inferMapStyleOrNull(lower: String): MapStyle? = when {
+        listOf("satellite", "earth", "aerial", "স্যাটেলাইট", "রিয়েল", "রিয়েল")
+            .any { lower.contains(it) } -> MapStyle.SATELLITE_HYBRID
+        listOf("street", "road", "osm", "রাস্তা", "স্ট্রিট")
+            .any { lower.contains(it) } -> MapStyle.REAL_STREET_OSM
+        listOf("topo", "terrain", "hill", "mountain", "টপো", "পাহাড়", "পাহাড়")
+            .any { lower.contains(it) } -> MapStyle.TERRAIN_TOPO
+        listOf("atlas", "vintage", "editorial", "voyager", "অ্যাটলাস")
+            .any { lower.contains(it) } -> MapStyle.VOYAGER_CLEAN
         listOf("dark", "night", "tactical", "black", "রাত", "ডার্ক")
             .any { lower.contains(it) } -> MapStyle.TACTICAL_DARK
-        else -> fallback
+        else -> null
     }
+
+    private fun inferMapStyle(lower: String, fallback: MapStyle): MapStyle =
+        inferMapStyleOrNull(lower) ?: fallback
 
     private fun inferAspectRatio(lower: String, fallback: AspectRatioPreset): AspectRatioPreset = when {
         listOf("reels", "reel", "shorts", "short", "tiktok", "vertical", "9:16", "রিলস", "শর্টস")
@@ -359,7 +541,7 @@ object InAppDecisionEngine {
         val byName = { name: String -> WorldPlaces.allPlaces.first { it.nameEn == name } }
         return when {
             lower.contains("bangladesh") || lower.contains("বাংলাদেশ") || lower.contains("desh") ->
-                listOf("Dhaka", "Sylhet", "Sajek Valley", "Cox's Bazar", "Saint Martin's Island").map(byName)
+                listOf("Bangladesh", "Dhaka", "Sylhet", "Sajek Valley", "Cox's Bazar").map(byName)
             lower.contains("europe") || lower.contains("ইউরোপ") ->
                 listOf("London", "Paris", "Swiss Alps", "Rome", "Santorini").map(byName)
             lower.contains("hajj") || lower.contains("umrah") || lower.contains("মক্কা") ->
@@ -367,77 +549,6 @@ object InAppDecisionEngine {
             else ->
                 listOf("Dhaka", "Dubai", "Istanbul", "Paris", "Tokyo").map(byName)
         }
-    }
-
-    fun buildChoreographedKeyframes(
-        stops: List<PlaceEntry>,
-        totalDurationMs: Long,
-        transition: TransitionStyle,
-        accentHex: Int,
-        audioTrack: AudioTrackInfo?
-    ): List<MapKeyframe> {
-        if (stops.isEmpty()) return emptyList()
-        val count = stops.size
-        val stepMs = if (count == 1) totalDurationMs else (totalDurationMs * 0.84 / (count - 1)).toLong()
-        val markerStyles = MarkerStyle.entries
-
-        val rawFrames = stops.mapIndexed { idx, place ->
-            val rawTime = if (idx == 0) 0L else (idx * stepMs).coerceAtMost(totalDurationMs - 1500L)
-            val bearing = when (transition) {
-                TransitionStyle.ORBIT_SWEEP -> ((idx * 35f) - 25f)
-                TransitionStyle.CINEMATIC_ARC -> ((idx % 2) * 16f - 8f)
-                else -> 0f
-            }
-            MapKeyframe(
-                id = UUID.randomUUID().toString(),
-                placeName = place.nameEn,
-                subtitle = if (place.nameBn != place.nameEn) "${place.nameBn} • ${place.country}" else place.country,
-                lat = place.lat,
-                lon = place.lon,
-                zoom = place.defaultZoom,
-                bearing = bearing,
-                timeMs = rawTime,
-                holdMs = (stepMs * 0.25).toLong().coerceIn(500L, 2000L),
-                transition = transition,
-                markerStyle = markerStyles[idx % markerStyles.size],
-                accentColorHex = accentHex
-            )
-        }
-
-        return if (audioTrack != null && audioTrack.beatTimestampsMs.isNotEmpty()) {
-            snapKeyframesToBeats(rawFrames, audioTrack.beatTimestampsMs, totalDurationMs)
-        } else {
-            rawFrames
-        }
-    }
-
-    fun snapKeyframesToBeats(
-        keyframes: List<MapKeyframe>,
-        beatsMs: List<Long>,
-        totalDurationMs: Long
-    ): List<MapKeyframe> {
-        if (keyframes.size <= 1 || beatsMs.isEmpty()) return keyframes
-        val result = mutableListOf<MapKeyframe>()
-        var lastTime = -1L
-
-        keyframes.forEachIndexed { idx, kf ->
-            if (idx == 0) {
-                result.add(kf.copy(timeMs = 0L))
-                lastTime = 0L
-            } else {
-                val target = kf.timeMs
-                val minAllowed = lastTime + 700L
-                val maxAllowed = (totalDurationMs - 600L).coerceAtLeast(minAllowed)
-                val nearestBeat = beatsMs
-                    .filter { it in minAllowed..maxAllowed }
-                    .minByOrNull { abs(it - target) }
-                    ?: target.coerceIn(minAllowed, maxAllowed)
-
-                result.add(kf.copy(timeMs = nearestBeat, transition = TransitionStyle.BEAT_SNAP))
-                lastTime = nearestBeat
-            }
-        }
-        return result
     }
 
     fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

@@ -31,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,9 +56,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.PlaceEntry
 import com.example.data.WorldPlaces
+import com.example.model.ExportResolution
 import com.example.model.ExportUiState
 import com.example.model.MapStyle
 import com.example.model.VideoProject
+import com.example.model.formatDurationHms
 import com.example.ui.theme.BeatCoral
 import com.example.ui.theme.GpsEmerald
 import com.example.ui.theme.RouteAmber
@@ -69,6 +73,7 @@ import com.example.ui.theme.TelemetryCyan
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaceSearchSheet(
+    asCountryHighlight: Boolean,
     onDismiss: () -> Unit,
     onSelectPlace: (PlaceEntry) -> Unit,
     onAddCustomCoordinate: (name: String, lat: Double, lon: Double) -> Unit
@@ -79,7 +84,14 @@ fun PlaceSearchSheet(
     var customName by remember { mutableStateOf("") }
     var showCustomCoord by remember { mutableStateOf(false) }
 
-    val results = remember(query) { WorldPlaces.searchPlaces(query, limit = 30) }
+    val results = remember(query, asCountryHighlight) {
+        val base = WorldPlaces.searchPlaces(query, limit = 40)
+        if (asCountryHighlight && query.isBlank()) {
+            base.filter { it.category == "Country" } + base.filter { it.category != "Country" }
+        } else {
+            base
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -96,7 +108,10 @@ fun PlaceSearchSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Search Any Place on Earth", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = if (asCountryHighlight) "Select Country to Highlight" else "Search Any Place on Earth",
+                    style = MaterialTheme.typography.titleMedium
+                )
                 TextButton(onClick = { showCustomCoord = !showCustomCoord }) {
                     Text(if (showCustomCoord) "Search List" else "Enter Lat/Lon")
                 }
@@ -137,7 +152,7 @@ fun PlaceSearchSheet(
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Add Coordinate Pin")
+                    Text("Add Coordinate Scene")
                 }
             } else {
                 OutlinedTextField(
@@ -198,8 +213,75 @@ fun PlaceSearchSheet(
 }
 
 @Composable
+fun ExportOptionsDialog(
+    project: VideoProject,
+    onDismiss: () -> Unit,
+    onStartExport: (fps: Int, resolution: ExportResolution) -> Unit
+) {
+    var selectedRes by remember { mutableStateOf(ExportResolution.HD_720P) }
+    var selectedFps by remember { mutableIntStateOf(if (project.totalDurationMs > 300_000L) 15 else 24) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioSurface,
+        title = { Text("Export MP4 Settings", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Total Duration: ${formatDurationHms(project.totalDurationMs)} • ${project.scenes.size} scenes • ${project.aspectRatio.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TelemetryCyan
+                )
+                Text("Resolution", style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ExportResolution.entries.forEach { res ->
+                        FilterChip(
+                            selected = selectedRes == res,
+                            onClick = { selectedRes = res },
+                            label = { Text(res.label.substringBefore(" ")) }
+                        )
+                    }
+                }
+                Text("Frame Rate (FPS)", style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(15, 24, 30).forEach { fps ->
+                        FilterChip(
+                            selected = selectedFps == fps,
+                            onClick = { selectedFps = fps },
+                            label = { Text("$fps FPS") }
+                        )
+                    }
+                }
+                if (project.totalDurationMs > 300_000L) {
+                    Text(
+                        text = "Tip: 15 FPS & 540p renders long 5m–60m videos much faster.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RouteAmber
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onStartExport(selectedFps, selectedRes)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = TelemetryCyan, contentColor = StudioObsidian)
+            ) {
+                Text("Start Render")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
 fun ExportProgressDialog(
     state: ExportUiState,
+    onCancelExport: () -> Unit,
     onDismiss: () -> Unit
 ) {
     if (state is ExportUiState.Idle) return
@@ -243,7 +325,7 @@ fun ExportProgressDialog(
                             Icon(Icons.Default.CheckCircle, "Export success", tint = GpsEmerald)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Saved to Movies/GeoMotion (${"%.2f".format(state.fileSizeMb)} MB • ${state.durationMs / 1000}s)",
+                                text = "Saved to Movies/GeoMotion (${"%.2f".format(state.fileSizeMb)} MB • ${formatDurationHms(state.durationMs)})",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = GpsEmerald
                             )
@@ -288,14 +370,14 @@ fun ExportProgressDialog(
                         }
                     }
                 }
-                is ExportUiState.Error -> {
-                    Text(state.message, color = BeatCoral)
-                }
+                is ExportUiState.Error -> Text(state.message, color = BeatCoral)
                 ExportUiState.Idle -> {}
             }
         },
         confirmButton = {
-            if (state !is ExportUiState.Exporting) {
+            if (state is ExportUiState.Exporting) {
+                TextButton(onClick = onCancelExport) { Text("Cancel Export", color = BeatCoral) }
+            } else {
                 TextButton(onClick = onDismiss) { Text("Close") }
             }
         }
@@ -333,9 +415,9 @@ fun ProjectsSheet(
             Text("One-Tap Templates", style = MaterialTheme.typography.labelMedium, color = RouteAmber)
 
             val templates = listOf(
-                Triple("Bangladesh Scenic Tour", listOf("Dhaka", "Sylhet", "Sajek Valley", "Cox's Bazar", "Saint Martin's Island"), MapStyle.SATELLITE_TOPO),
-                Triple("Global Capitals Fly-Over", listOf("Dhaka", "Dubai", "Istanbul", "London", "New York"), MapStyle.TACTICAL_DARK),
-                Triple("Asia Neon Expedition", listOf("Dhaka", "Singapore", "Tokyo", "Seoul"), MapStyle.NEON_CYBER)
+                Triple("Bangladesh Satellite Tour", listOf("Bangladesh", "Dhaka", "Sylhet", "Sajek Valley", "Cox's Bazar"), MapStyle.SATELLITE_HYBRID),
+                Triple("Global Capitals Dark Fly-Over", listOf("Dhaka", "Dubai", "Istanbul", "London", "New York"), MapStyle.TACTICAL_DARK),
+                Triple("Asia Street & Heritage", listOf("Dhaka", "Singapore", "Tokyo", "Seoul"), MapStyle.REAL_STREET_OSM)
             )
             templates.forEach { (title, places, style) ->
                 Surface(
@@ -345,7 +427,7 @@ fun ProjectsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            onLoadTemplate(title, places, style, 18)
+                            onLoadTemplate(title, places, style, 20)
                             onDismiss()
                         }
                 ) {
@@ -395,7 +477,7 @@ fun ProjectsSheet(
                                 Column {
                                     Text(proj.title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                                     Text(
-                                        text = "${proj.keyframes.size} stops • ${proj.totalDurationMs / 1000}s • ${proj.mapStyle.displayName}",
+                                        text = "${proj.scenes.size} scenes • ${formatDurationHms(proj.totalDurationMs)} • ${proj.mapStyle.displayName}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

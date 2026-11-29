@@ -6,21 +6,26 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.PlaceEntry
 import com.example.data.ProjectStorage
+import com.example.data.WorldAtlasData
 import com.example.data.WorldPlaces
 import com.example.engine.AudioSyncEngine
 import com.example.engine.InAppDecisionEngine
 import com.example.engine.LocationTracker
 import com.example.engine.MapCanvasRenderer
 import com.example.engine.Mp4VideoExporter
+import com.example.engine.RealMapTileEngine
+import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.DecisionReport
+import com.example.model.ExportResolution
 import com.example.model.ExportUiState
-import com.example.model.MapKeyframe
 import com.example.model.MapStyle
 import com.example.model.MarkerStyle
 import com.example.model.RouteStyle
+import com.example.model.SceneType
 import com.example.model.TransitionStyle
 import com.example.model.VideoProject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +36,6 @@ import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sinh
@@ -40,17 +44,18 @@ import kotlin.math.tan
 enum class StudioTab(val label: String, val subLabel: String) {
     AI_BRAIN("AI Brain", "সহজ অটো"),
     AUDIO_SYNC("Audio Sync", "অডিও ও ছন্দ"),
-    TIMELINE("Timeline", "কাস্টম এডিট"),
+    TIMELINE("Scenes", "সিন ও সময়"),
     LIVE_GPS("Live GPS", "লাইভ ট্র্যাক")
 }
 
 class GeoMotionViewModel(application: Application) : AndroidViewModel(application) {
 
     private val storage = ProjectStorage(application)
+    val tileEngine = RealMapTileEngine(application)
     val audioEngine = AudioSyncEngine(application)
     val locationTracker = LocationTracker(application)
-    private val exporter = Mp4VideoExporter(application)
-    val renderer = MapCanvasRenderer()
+    private val exporter = Mp4VideoExporter(application, tileEngine)
+    val renderer = MapCanvasRenderer(tileEngine)
 
     private val _project = MutableStateFlow(VideoProject())
     val project: StateFlow<VideoProject> = _project.asStateFlow()
@@ -67,8 +72,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     private val _currentTimeMs = MutableStateFlow(0L)
     val currentTimeMs: StateFlow<Long> = _currentTimeMs.asStateFlow()
 
-    private val _selectedKeyframeId = MutableStateFlow<String?>(null)
-    val selectedKeyframeId: StateFlow<String?> = _selectedKeyframeId.asStateFlow()
+    private val _selectedSceneId = MutableStateFlow<String?>(null)
+    val selectedSceneId: StateFlow<String?> = _selectedSceneId.asStateFlow()
 
     private val _manualCamera = MutableStateFlow<MapCanvasRenderer.CameraState?>(null)
     val manualCamera: StateFlow<MapCanvasRenderer.CameraState?> = _manualCamera.asStateFlow()
@@ -89,46 +94,76 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     val statusToast: StateFlow<String?> = _statusToast.asStateFlow()
 
     private var playbackJob: Job? = null
+    private var exportJob: Job? = null
 
     init {
         viewModelScope.launch {
             val saved = storage.loadProjects()
             _savedProjects.value = saved
-            if (saved.isNotEmpty()) {
+            if (saved.isNotEmpty() && saved.first().scenes.isNotEmpty()) {
                 val latest = saved.first()
                 _project.value = latest
-                _selectedKeyframeId.value = latest.keyframes.firstOrNull()?.id
+                _selectedSceneId.value = latest.scenes.firstOrNull()?.id
                 audioEngine.prepareAudio(latest.audioTrack)
             } else {
-                // Bootstrap a ready-to-preview Bangladesh Expedition with built-in beat sync
                 val defaultBeat = audioEngine.loadBuiltInTrack(audioEngine.builtInPresets.first())
-                val starterStops = listOf("Dhaka", "Cox's Bazar", "Saint Martin's Island").map { name ->
-                    WorldPlaces.allPlaces.first { it.nameEn == name }
-                }
-                val keyframes = InAppDecisionEngine.buildChoreographedKeyframes(
-                    stops = starterStops,
-                    totalDurationMs = 15_000L,
-                    transition = TransitionStyle.CINEMATIC_ARC,
-                    accentHex = MapStyle.TACTICAL_DARK.accentHex,
-                    audioTrack = defaultBeat
+                val bd = WorldPlaces.allPlaces.first { it.nameEn == "Bangladesh" }
+                val dhaka = WorldPlaces.allPlaces.first { it.nameEn == "Dhaka" }
+                val coxs = WorldPlaces.allPlaces.first { it.nameEn == "Cox's Bazar" }
+
+                val starterScenes = listOf(
+                    AnimationScene(
+                        sceneType = SceneType.COUNTRY_HIGHLIGHT,
+                        placeName = bd.nameEn,
+                        subtitle = "${bd.nameBn} • Country Overview",
+                        lat = bd.lat,
+                        lon = bd.lon,
+                        zoom = 6.8f,
+                        durationMs = 5_000L,
+                        transitionMs = 1_400L,
+                        highlightCountry = "Bangladesh",
+                        accentColorHex = MapStyle.SATELLITE_HYBRID.accentHex
+                    ),
+                    AnimationScene(
+                        sceneType = SceneType.FLY_TO_PLACE,
+                        placeName = dhaka.nameEn,
+                        subtitle = "${dhaka.nameBn} • Capital City",
+                        lat = dhaka.lat,
+                        lon = dhaka.lon,
+                        zoom = 11.5f,
+                        durationMs = 4_500L,
+                        transitionMs = 1_500L,
+                        accentColorHex = MapStyle.SATELLITE_HYBRID.accentHex
+                    ),
+                    AnimationScene(
+                        sceneType = SceneType.ROUTE_JOURNEY,
+                        placeName = coxs.nameEn,
+                        subtitle = "${coxs.nameBn} • World's Longest Beach",
+                        lat = coxs.lat,
+                        lon = coxs.lon,
+                        zoom = 12f,
+                        durationMs = 5_000L,
+                        transitionMs = 1_800L,
+                        accentColorHex = MapStyle.SATELLITE_HYBRID.accentHex
+                    )
                 )
+
                 val starter = VideoProject(
-                    title = "Dhaka → Cox's Bazar → Saint Martin",
-                    totalDurationMs = 15_000L,
-                    mapStyle = MapStyle.TACTICAL_DARK,
+                    title = "Bangladesh → Dhaka → Cox's Bazar",
+                    mapStyle = MapStyle.SATELLITE_HYBRID,
                     aspectRatio = AspectRatioPreset.LANDSCAPE_16_9,
                     routeStyle = RouteStyle.GREAT_CIRCLE_ARC,
-                    keyframes = keyframes,
+                    useRealMapTiles = true,
+                    scenes = starterScenes,
                     audioTrack = defaultBeat
                 )
                 _project.value = starter
-                _selectedKeyframeId.value = keyframes.firstOrNull()?.id
+                _selectedSceneId.value = starterScenes.first().id
                 audioEngine.prepareAudio(defaultBeat)
                 persistCurrentProject()
             }
         }
 
-        // Mirror real-time GPS points into active project
         viewModelScope.launch {
             locationTracker.points.collect { pts ->
                 if (pts.isNotEmpty()) {
@@ -140,8 +175,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                             lon = last.lon,
                             zoom = 15f,
                             bearing = last.bearing,
-                            activeKeyframeIndex = 0,
-                            segmentProgress = 0f,
+                            activeSceneIndex = 0,
+                            sceneProgress = 0f,
                             beatEnergy = 0f
                         )
                     }
@@ -165,7 +200,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     fun generateFromPrompt(input: String = _promptText.value) {
         val text = input.trim()
         if (text.isEmpty()) {
-            _statusToast.value = "লিখুন বা ভয়েস দিন (যেমন: ঢাকা থেকে কক্সবাজার ২০ সেকেন্ড)"
+            _statusToast.value = "লিখুন বা ভয়েস দিন (যেমন: প্রথমে বাংলাদেশ ৫ মিনিট ২ সেকেন্ড তারপর ২ সেকেন্ড কিছু দেখাবে না)"
             return
         }
         _promptText.value = text
@@ -179,7 +214,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         )
         _project.value = result.project
         _decisionReport.value = result.report
-        _selectedKeyframeId.value = result.project.keyframes.firstOrNull()?.id
+        _selectedSceneId.value = result.project.scenes.firstOrNull()?.id
         _currentTimeMs.value = 0L
         audioEngine.prepareAudio(result.project.audioTrack)
         persistCurrentProject()
@@ -191,7 +226,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun startPlayback() {
-        if (_project.value.keyframes.isEmpty()) return
+        if (_project.value.scenes.isEmpty()) return
         _manualCamera.value = null
         _isPlaying.value = true
         audioEngine.prepareAudio(_project.value.audioTrack)
@@ -235,8 +270,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         if (_isPlaying.value) pausePlayback()
 
         val cur = _manualCamera.value ?: renderer.computeCameraAt(_project.value, _currentTimeMs.value)
-        val newZoom = (cur.zoom + ln(zoomFactor.toDouble()).toFloat() * 3.2f).coerceIn(1.2f, 32f)
-        val pixelsPerWorld = maxOf(viewportWidth, viewportHeight) * (1.25f.pow(cur.zoom - 1f))
+        val newZoom = (cur.zoom + ln(zoomFactor.toDouble()).toFloat() * 1.6f).coerceIn(1.2f, 17.5f)
+        val pixelsPerWorld = (maxOf(viewportWidth, viewportHeight) * 0.62) * 2.0.pow((cur.zoom - 1f).toDouble())
 
         val dLon = (-dxPx / pixelsPerWorld) * 360.0
         val centerMy = (1.0 - ln(tan(Math.toRadians(cur.lat.coerceIn(-85.0, 85.0))) + 1.0 / cos(Math.toRadians(cur.lat.coerceIn(-85.0, 85.0)))) / PI) / 2.0
@@ -256,123 +291,183 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun dropPinAtCurrentManualCamera(label: String? = null) {
         val cam = _manualCamera.value ?: renderer.computeCameraAt(_project.value, _currentTimeMs.value)
-        val name = label?.takeIf { it.isNotBlank() } ?: "Custom Pin (${_project.value.keyframes.size + 1})"
-        addCoordinateKeyframe(name, "Custom Map Point", cam.lat, cam.lon, cam.zoom)
+        val name = label?.takeIf { it.isNotBlank() } ?: "Custom Pin (${_project.value.scenes.size + 1})"
+        addCoordinateScene(name, "Custom Map Point", cam.lat, cam.lon, cam.zoom)
         _manualCamera.value = null
     }
 
-    fun addPlaceKeyframe(place: PlaceEntry) {
-        addCoordinateKeyframe(
-            name = place.nameEn,
-            subtitle = if (place.nameBn != place.nameEn) "${place.nameBn} • ${place.country}" else place.country,
-            lat = place.lat,
-            lon = place.lon,
-            zoom = place.defaultZoom
+    fun addPlaceScene(place: PlaceEntry, asCountryHighlight: Boolean = false) {
+        val isCountry = asCountryHighlight || (place.category == "Country" && WorldAtlasData.countryHighlights.containsKey(place.nameEn))
+        val sceneType = when {
+            isCountry -> SceneType.COUNTRY_HIGHLIGHT
+            _project.value.scenes.isEmpty() -> SceneType.FLY_TO_PLACE
+            else -> SceneType.ROUTE_JOURNEY
+        }
+        addSceneInternal(
+            AnimationScene(
+                sceneType = sceneType,
+                placeName = place.nameEn,
+                subtitle = if (place.nameBn != place.nameEn) "${place.nameBn} • ${place.country}" else place.country,
+                lat = place.lat,
+                lon = place.lon,
+                zoom = place.defaultZoom,
+                durationMs = 4_000L,
+                transitionMs = 1_500L,
+                highlightCountry = if (isCountry) place.nameEn else null,
+                accentColorHex = _project.value.mapStyle.accentHex
+            )
         )
     }
 
-    fun addCoordinateKeyframe(
+    fun addCoordinateScene(
         name: String,
         subtitle: String,
         lat: Double,
         lon: Double,
-        zoom: Float = 12.5f
+        zoom: Float = 12f
     ) {
-        val current = _project.value
-        val existing = current.keyframes
-        val newId = UUID.randomUUID().toString()
-        val newList = if (existing.isEmpty()) {
-            listOf(
-                MapKeyframe(
-                    id = newId,
-                    placeName = name,
-                    subtitle = subtitle,
-                    lat = lat,
-                    lon = lon,
-                    zoom = zoom,
-                    timeMs = 0L,
-                    accentColorHex = current.mapStyle.accentHex
-                )
-            )
-        } else {
-            val appended = existing + MapKeyframe(
-                id = newId,
+        addSceneInternal(
+            AnimationScene(
+                sceneType = if (_project.value.scenes.isEmpty()) SceneType.FLY_TO_PLACE else SceneType.ROUTE_JOURNEY,
                 placeName = name,
                 subtitle = subtitle,
                 lat = lat,
                 lon = lon,
                 zoom = zoom,
-                timeMs = current.totalDurationMs,
-                accentColorHex = current.mapStyle.accentHex
+                durationMs = 4_000L,
+                transitionMs = 1_500L,
+                accentColorHex = _project.value.mapStyle.accentHex
             )
-            redistributeTimes(appended, current.totalDurationMs)
-        }
-
-        val synced = maybeSnapToBeats(newList, current)
-        _project.value = current.copy(keyframes = synced, lastModifiedMs = System.currentTimeMillis())
-        _selectedKeyframeId.value = newId
-        persistCurrentProject()
+        )
     }
 
-    fun selectKeyframe(id: String) {
-        _selectedKeyframeId.value = id
-        val kf = _project.value.keyframes.firstOrNull { it.id == id } ?: return
-        seekTo(kf.timeMs)
+    fun addBlankPauseScene(durationSec: Int = 2) {
+        val last = _project.value.scenes.lastOrNull()
+        addSceneInternal(
+            AnimationScene(
+                sceneType = SceneType.BLANK_PAUSE,
+                placeName = "Blank / Pause",
+                subtitle = "Clean Black Interval",
+                lat = last?.lat ?: 23.8103,
+                lon = last?.lon ?: 90.4125,
+                zoom = last?.zoom ?: 6f,
+                durationMs = (durationSec.coerceAtLeast(1) * 1000L),
+                transitionMs = 300L,
+                accentColorHex = _project.value.mapStyle.accentHex
+            )
+        )
     }
 
-    fun updateKeyframe(updated: MapKeyframe) {
+    fun addTitleCardScene(title: String = "Chapter Title", subtitle: String = "Next Destination", durationSec: Int = 3) {
+        val last = _project.value.scenes.lastOrNull()
+        addSceneInternal(
+            AnimationScene(
+                sceneType = SceneType.TEXT_TITLE_CARD,
+                placeName = title,
+                subtitle = subtitle,
+                lat = last?.lat ?: 23.8103,
+                lon = last?.lon ?: 90.4125,
+                zoom = last?.zoom ?: 6f,
+                durationMs = (durationSec.coerceAtLeast(1) * 1000L),
+                transitionMs = 450L,
+                accentColorHex = _project.value.mapStyle.accentHex
+            )
+        )
+    }
+
+    private fun addSceneInternal(newScene: AnimationScene) {
         val current = _project.value
-        val updatedList = current.keyframes
-            .map { if (it.id == updated.id) updated else it }
-            .sortedBy { it.timeMs }
-        _project.value = current.copy(keyframes = updatedList, lastModifiedMs = System.currentTimeMillis())
+        val remainingBudget = (3_600_000L - current.scenes.sumOf { it.durationMs }).coerceAtLeast(0L)
+        if (remainingBudget < 1_000L) {
+            _statusToast.value = "সর্বোচ্চ ১ ঘন্টা (60:00) ভিডিও সীমা পূর্ণ হয়েছে"
+            return
+        }
+        val cappedScene = newScene.copy(durationMs = newScene.durationMs.coerceAtMost(remainingBudget))
+        val selectedIdx = current.scenes.indexOfFirst { it.id == _selectedSceneId.value }
+        val mutable = current.scenes.toMutableList()
+        if (selectedIdx >= 0 && selectedIdx < mutable.size) {
+            mutable.add(selectedIdx + 1, cappedScene)
+        } else {
+            mutable.add(cappedScene)
+        }
+        _project.value = current.copy(scenes = mutable, lastModifiedMs = System.currentTimeMillis())
+        _selectedSceneId.value = cappedScene.id
         persistCurrentProject()
     }
 
-    fun deleteKeyframe(id: String) {
+    fun selectScene(id: String) {
+        _selectedSceneId.value = id
+        val idx = _project.value.scenes.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            seekTo(_project.value.sceneStartTimeMs(idx))
+        }
+    }
+
+    fun updateScene(updated: AnimationScene) {
         val current = _project.value
-        val remaining = current.keyframes.filterNot { it.id == id }
-        val redistributed = redistributeTimes(remaining, current.totalDurationMs)
-        _project.value = current.copy(keyframes = redistributed, lastModifiedMs = System.currentTimeMillis())
-        if (_selectedKeyframeId.value == id) {
-            _selectedKeyframeId.value = redistributed.firstOrNull()?.id
+        val otherSum = current.scenes.filterNot { it.id == updated.id }.sumOf { it.durationMs }
+        val maxAllowed = (3_600_000L - otherSum).coerceAtLeast(1_000L)
+        val safeDuration = updated.durationMs.coerceIn(1_000L, maxAllowed)
+        val safeTrans = updated.transitionMs.coerceIn(250L, safeDuration)
+        val clean = updated.copy(durationMs = safeDuration, transitionMs = safeTrans)
+
+        val list = current.scenes.map { if (it.id == clean.id) clean else it }
+        _project.value = current.copy(scenes = list, lastModifiedMs = System.currentTimeMillis())
+        persistCurrentProject()
+    }
+
+    fun setSceneDurationMinSec(sceneId: String, minutes: Int, seconds: Int) {
+        val scene = _project.value.scenes.firstOrNull { it.id == sceneId } ?: return
+        val totalMs = ((minutes.coerceIn(0, 60) * 60L) + seconds.coerceIn(0, 59)) * 1_000L
+        updateScene(scene.copy(durationMs = totalMs.coerceAtLeast(1_000L)))
+    }
+
+    fun duplicateScene(sceneId: String) {
+        val scene = _project.value.scenes.firstOrNull { it.id == sceneId } ?: return
+        addSceneInternal(scene.copy(id = UUID.randomUUID().toString()))
+    }
+
+    fun deleteScene(id: String) {
+        val current = _project.value
+        if (current.scenes.size <= 1) return
+        val remaining = current.scenes.filterNot { it.id == id }
+        _project.value = current.copy(scenes = remaining, lastModifiedMs = System.currentTimeMillis())
+        if (_selectedSceneId.value == id) {
+            _selectedSceneId.value = remaining.firstOrNull()?.id
         }
         persistCurrentProject()
     }
 
-    fun moveKeyframe(index: Int, delta: Int) {
-        val list = _project.value.keyframes.toMutableList()
+    fun moveScene(index: Int, delta: Int) {
+        val list = _project.value.scenes.toMutableList()
         val target = index + delta
         if (index !in list.indices || target !in list.indices) return
         val item = list.removeAt(index)
         list.add(target, item)
-        val redistributed = redistributeTimes(list, _project.value.totalDurationMs)
-        val synced = maybeSnapToBeats(redistributed, _project.value)
-        _project.value = _project.value.copy(keyframes = synced, lastModifiedMs = System.currentTimeMillis())
+        _project.value = _project.value.copy(scenes = list, lastModifiedMs = System.currentTimeMillis())
         persistCurrentProject()
     }
 
-    fun setDurationSeconds(seconds: Int) {
-        val clampedMs = (seconds.coerceIn(5, 120)) * 1000L
+    fun scaleTotalDurationSeconds(targetSeconds: Int) {
+        val targetMs = (targetSeconds.coerceIn(1, 3600)) * 1000L
         val current = _project.value
-        val scaled = redistributeTimes(current.keyframes, clampedMs)
-        val updated = current.copy(
-            totalDurationMs = clampedMs,
-            keyframes = if (current.beatSyncEnabled && current.audioTrack != null) {
-                InAppDecisionEngine.snapKeyframesToBeats(scaled, current.audioTrack.beatTimestampsMs, clampedMs)
-            } else scaled,
-            lastModifiedMs = System.currentTimeMillis()
-        )
-        _project.value = updated
-        if (_currentTimeMs.value > clampedMs) _currentTimeMs.value = 0L
+        val curTotal = current.totalDurationMs.coerceAtLeast(1000L)
+        if (current.scenes.isEmpty()) return
+        val ratio = targetMs.toDouble() / curTotal
+        val scaled = current.scenes.map { s ->
+            val d = (s.durationMs * ratio).toLong().coerceAtLeast(1_000L)
+            s.copy(durationMs = d, transitionMs = minOf(s.transitionMs, d))
+        }
+        _project.value = current.copy(scenes = scaled, lastModifiedMs = System.currentTimeMillis())
+        if (_currentTimeMs.value > _project.value.totalDurationMs) _currentTimeMs.value = 0L
         persistCurrentProject()
     }
 
     fun setMapStyle(style: MapStyle) {
-        val updatedKfs = _project.value.keyframes.map { it.copy(accentColorHex = style.accentHex) }
+        val updatedScenes = _project.value.scenes.map { it.copy(accentColorHex = style.accentHex) }
         _project.value = _project.value.copy(
             mapStyle = style,
-            keyframes = updatedKfs,
+            scenes = updatedScenes,
             lastModifiedMs = System.currentTimeMillis()
         )
         persistCurrentProject()
@@ -385,6 +480,11 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setRouteStyle(routeStyle: RouteStyle) {
         _project.value = _project.value.copy(routeStyle = routeStyle, lastModifiedMs = System.currentTimeMillis())
+        persistCurrentProject()
+    }
+
+    fun toggleRealMapTiles() {
+        _project.value = _project.value.copy(useRealMapTiles = !_project.value.useRealMapTiles)
         persistCurrentProject()
     }
 
@@ -411,43 +511,32 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleBeatSync() {
         val next = !_project.value.beatSyncEnabled
         val current = _project.value.copy(beatSyncEnabled = next)
-        val updatedKfs = if (next && current.audioTrack != null) {
-            InAppDecisionEngine.snapKeyframesToBeats(
-                current.keyframes,
-                current.audioTrack.beatTimestampsMs,
-                current.totalDurationMs
-            )
-        } else {
-            redistributeTimes(current.keyframes, current.totalDurationMs)
-        }
-        _project.value = current.copy(keyframes = updatedKfs, lastModifiedMs = System.currentTimeMillis())
+        val updatedScenes = if (next && current.audioTrack != null) {
+            InAppDecisionEngine.snapScenesToBeats(current.scenes, current.audioTrack.beatTimestampsMs)
+        } else current.scenes
+        _project.value = current.copy(scenes = updatedScenes, lastModifiedMs = System.currentTimeMillis())
         persistCurrentProject()
     }
 
-    fun snapAllKeyframesToBeatsNow() {
+    fun snapAllScenesToBeatsNow() {
         val track = _project.value.audioTrack
         if (track == null) {
             _statusToast.value = "আগে একটি অডিও সিলেক্ট বা আপলোড করুন"
             return
         }
-        val evenlySpaced = redistributeTimes(_project.value.keyframes, _project.value.totalDurationMs)
-        val snapped = InAppDecisionEngine.snapKeyframesToBeats(
-            evenlySpaced,
-            track.beatTimestampsMs,
-            _project.value.totalDurationMs
-        )
+        val snapped = InAppDecisionEngine.snapScenesToBeats(_project.value.scenes, track.beatTimestampsMs)
         _project.value = _project.value.copy(
             beatSyncEnabled = true,
-            keyframes = snapped,
+            scenes = snapped,
             lastModifiedMs = System.currentTimeMillis()
         )
         persistCurrentProject()
-        _statusToast.value = "Keyframes synced to ${track.bpm} BPM beats!"
+        _statusToast.value = "Scenes synced to ${track.bpm} BPM beats!"
     }
 
     fun matchDurationToAudio() {
         val track = _project.value.audioTrack ?: return
-        setDurationSeconds((track.durationMs / 1000L).toInt().coerceIn(5, 120))
+        scaleTotalDurationSeconds((track.durationMs / 1000L).toInt().coerceIn(2, 3600))
     }
 
     fun importAudioUri(uri: Uri) {
@@ -456,22 +545,19 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 pausePlayback()
                 val track = audioEngine.importAudioFromUri(uri)
-                val targetDur = track.durationMs.coerceIn(8_000L, 90_000L)
-                val kfs = redistributeTimes(_project.value.keyframes, targetDur)
                 val synced = if (_project.value.beatSyncEnabled) {
-                    InAppDecisionEngine.snapKeyframesToBeats(kfs, track.beatTimestampsMs, targetDur)
-                } else kfs
+                    InAppDecisionEngine.snapScenesToBeats(_project.value.scenes, track.beatTimestampsMs)
+                } else _project.value.scenes
 
                 _project.value = _project.value.copy(
                     audioTrack = track,
-                    totalDurationMs = targetDur,
-                    keyframes = synced,
+                    scenes = synced,
                     lastModifiedMs = System.currentTimeMillis()
                 )
                 audioEngine.prepareAudio(track)
                 _currentTimeMs.value = 0L
                 persistCurrentProject()
-                _statusToast.value = "Audio synced: ${track.bpm} BPM • ${track.beatTimestampsMs.size} beats detected"
+                _statusToast.value = "Audio synced: ${track.bpm} BPM • ${track.beatTimestampsMs.size} beats"
             } catch (e: Exception) {
                 _statusToast.value = "Audio import failed: ${e.localizedMessage ?: "Unsupported format"}"
             } finally {
@@ -486,17 +572,13 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 pausePlayback()
                 val track = audioEngine.loadBuiltInTrack(preset)
-                val kfs = if (_project.value.beatSyncEnabled) {
-                    InAppDecisionEngine.snapKeyframesToBeats(
-                        redistributeTimes(_project.value.keyframes, _project.value.totalDurationMs),
-                        track.beatTimestampsMs,
-                        _project.value.totalDurationMs
-                    )
-                } else _project.value.keyframes
+                val synced = if (_project.value.beatSyncEnabled) {
+                    InAppDecisionEngine.snapScenesToBeats(_project.value.scenes, track.beatTimestampsMs)
+                } else _project.value.scenes
 
                 _project.value = _project.value.copy(
                     audioTrack = track,
-                    keyframes = kfs,
+                    scenes = synced,
                     lastModifiedMs = System.currentTimeMillis()
                 )
                 audioEngine.prepareAudio(track)
@@ -517,36 +599,32 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun convertGpsTrackToVideo() {
         val current = _project.value
-        val kfs = locationTracker.convertTrackToKeyframes(
-            totalDurationMs = current.totalDurationMs,
-            accentHex = current.mapStyle.accentHex
-        )
-        if (kfs.isEmpty()) {
+        val scenes = locationTracker.convertTrackToScenes(current.mapStyle.accentHex)
+        if (scenes.isEmpty()) {
             _statusToast.value = "No GPS points recorded yet. Start tracking outdoors first!"
             return
         }
-        val synced = maybeSnapToBeats(kfs, current)
         _project.value = current.copy(
             title = "Live GPS Expedition",
             routeStyle = RouteStyle.GLOWING_TRAIL,
-            keyframes = synced,
+            scenes = scenes,
             lastModifiedMs = System.currentTimeMillis()
         )
         _manualCamera.value = null
         _currentTimeMs.value = 0L
-        _selectedKeyframeId.value = synced.firstOrNull()?.id
+        _selectedSceneId.value = scenes.firstOrNull()?.id
         persistCurrentProject()
         startPlayback()
     }
 
-    fun exportMp4() {
+    fun exportMp4(fps: Int = 24, resolution: ExportResolution = ExportResolution.HD_720P) {
         if (_exportState.value is ExportUiState.Exporting) return
         pausePlayback()
         _manualCamera.value = null
-        viewModelScope.launch {
-            _exportState.value = ExportUiState.Exporting(0.02f, "Preparing GeoMotion renderer...")
+        exportJob = viewModelScope.launch {
+            _exportState.value = ExportUiState.Exporting(0.01f, "Preparing real map tile cache...")
             try {
-                val out = exporter.exportProjectToMp4(_project.value) { progress, stage ->
+                val out = exporter.exportProjectToMp4(_project.value, fps, resolution) { progress, stage ->
                     _exportState.value = ExportUiState.Exporting(progress, stage)
                 }
                 _exportState.value = ExportUiState.Success(
@@ -555,10 +633,19 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                     fileSizeMb = out.fileSizeMb,
                     durationMs = out.durationMs
                 )
+            } catch (_: CancellationException) {
+                _exportState.value = ExportUiState.Idle
+                _statusToast.value = "Video export cancelled."
             } catch (e: Exception) {
                 _exportState.value = ExportUiState.Error(e.localizedMessage ?: "Video export failed.")
             }
         }
+    }
+
+    fun cancelExport() {
+        exportJob?.cancel()
+        exportJob = null
+        _exportState.value = ExportUiState.Idle
     }
 
     fun dismissExportDialog() {
@@ -569,7 +656,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         pausePlayback()
         _manualCamera.value = null
         _project.value = project
-        _selectedKeyframeId.value = project.keyframes.firstOrNull()?.id
+        _selectedSceneId.value = project.scenes.firstOrNull()?.id
         _currentTimeMs.value = 0L
         audioEngine.prepareAudio(project.audioTrack)
     }
@@ -579,53 +666,44 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         _savedProjects.value = storage.loadProjects()
     }
 
-    fun createQuickTemplate(title: String, placeNames: List<String>, style: MapStyle, durationSec: Int) {
+    fun createQuickTemplate(title: String, placeNames: List<String>, style: MapStyle, totalSec: Int) {
         pausePlayback()
         _manualCamera.value = null
-        val stops = placeNames.mapNotNull { name ->
-            WorldPlaces.allPlaces.firstOrNull { it.nameEn == name }
+        val stops = placeNames.mapNotNull { name -> WorldPlaces.allPlaces.firstOrNull { it.nameEn == name } }
+        val perSceneMs = ((totalSec * 1000L) / stops.size.coerceAtLeast(1)).coerceAtLeast(1_000L)
+        val scenes = stops.mapIndexed { idx, p ->
+            val isCountry = p.category == "Country" && WorldAtlasData.countryHighlights.containsKey(p.nameEn)
+            AnimationScene(
+                sceneType = when {
+                    isCountry -> SceneType.COUNTRY_HIGHLIGHT
+                    idx == 0 -> SceneType.FLY_TO_PLACE
+                    else -> SceneType.ROUTE_JOURNEY
+                },
+                placeName = p.nameEn,
+                subtitle = "${p.nameBn} • ${p.country}",
+                lat = p.lat,
+                lon = p.lon,
+                zoom = p.defaultZoom,
+                durationMs = perSceneMs,
+                transitionMs = minOf(1_500L, perSceneMs / 2),
+                highlightCountry = if (isCountry) p.nameEn else null,
+                accentColorHex = style.accentHex
+            )
         }
-        val durMs = durationSec * 1000L
-        val kfs = InAppDecisionEngine.buildChoreographedKeyframes(
-            stops = stops,
-            totalDurationMs = durMs,
-            transition = TransitionStyle.CINEMATIC_ARC,
-            accentHex = style.accentHex,
-            audioTrack = _project.value.audioTrack
-        )
         val fresh = VideoProject(
             title = title,
-            totalDurationMs = durMs,
             mapStyle = style,
             aspectRatio = _project.value.aspectRatio,
             routeStyle = RouteStyle.GREAT_CIRCLE_ARC,
-            keyframes = kfs,
+            useRealMapTiles = true,
+            scenes = scenes,
             audioTrack = _project.value.audioTrack
         )
         _project.value = fresh
-        _selectedKeyframeId.value = kfs.firstOrNull()?.id
+        _selectedSceneId.value = scenes.firstOrNull()?.id
         _currentTimeMs.value = 0L
         persistCurrentProject()
         startPlayback()
-    }
-
-    private fun redistributeTimes(keyframes: List<MapKeyframe>, totalDurationMs: Long): List<MapKeyframe> {
-        if (keyframes.isEmpty()) return emptyList()
-        if (keyframes.size == 1) return listOf(keyframes.first().copy(timeMs = 0L))
-        val span = (totalDurationMs * 0.85).toLong().coerceAtLeast(1000L)
-        return keyframes.mapIndexed { idx, kf ->
-            val t = ((idx.toDouble() / (keyframes.size - 1)) * span).toLong()
-            kf.copy(timeMs = t)
-        }
-    }
-
-    private fun maybeSnapToBeats(keyframes: List<MapKeyframe>, project: VideoProject): List<MapKeyframe> {
-        val track = project.audioTrack
-        return if (project.beatSyncEnabled && track != null && track.beatTimestampsMs.isNotEmpty()) {
-            InAppDecisionEngine.snapKeyframesToBeats(keyframes, track.beatTimestampsMs, project.totalDurationMs)
-        } else {
-            keyframes
-        }
     }
 
     private fun persistCurrentProject() {

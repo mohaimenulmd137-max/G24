@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.engine.MapCanvasRenderer
 import com.example.model.VideoProject
+import com.example.model.formatDurationHms
 import com.example.ui.theme.BeatCoral
 import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.StudioSurface
@@ -62,6 +63,7 @@ import com.example.ui.theme.TelemetryCyan
 fun MapPreviewViewport(
     project: VideoProject,
     renderer: MapCanvasRenderer,
+    tileVersion: Long,
     currentTimeMs: Long,
     isPlaying: Boolean,
     manualCamera: MapCanvasRenderer.CameraState?,
@@ -81,11 +83,10 @@ fun MapPreviewViewport(
             .background(StudioObsidian)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        // Aspect-Ratio Fitted Interactive Map Frame
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(230.dp),
+                .height(226.dp),
             contentAlignment = Alignment.Center
         ) {
             val targetRatio = project.aspectRatio.ratio
@@ -118,6 +119,9 @@ fun MapPreviewViewport(
                     }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    // Read tileVersion so Compose invalidates and redraws when real map tiles arrive
+                    @Suppress("UNUSED_VARIABLE")
+                    val tv = tileVersion
                     drawIntoCanvas { canvas ->
                         renderer.renderFrame(
                             canvas = canvas.nativeCanvas,
@@ -125,12 +129,12 @@ fun MapPreviewViewport(
                             height = size.height,
                             project = project,
                             timeMs = currentTimeMs,
-                            manualCameraOverride = manualCamera
+                            manualCameraOverride = manualCamera,
+                            isExportMode = false
                         )
                     }
                 }
 
-                // Manual Exploration Floating Controls
                 if (manualCamera != null) {
                     Row(
                         modifier = Modifier
@@ -144,11 +148,11 @@ fun MapPreviewViewport(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.AddLocationAlt,
-                                contentDescription = "Pin current map location",
+                                contentDescription = "Add current map spot as scene",
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("Pin Spot", style = MaterialTheme.typography.labelMedium)
+                            Text("Add Scene", style = MaterialTheme.typography.labelMedium)
                         }
                         FilledTonalButton(
                             onClick = onResetManualCamera,
@@ -167,7 +171,6 @@ fun MapPreviewViewport(
 
         Spacer(Modifier.height(6.dp))
 
-        // Playback Scrubber Bar
         Surface(
             color = StudioSurface,
             shape = RoundedCornerShape(14.dp),
@@ -241,12 +244,12 @@ fun MapPreviewViewport(
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        text = "${"%.1f".format(currentTimeMs / 1000f)}s",
+                        text = formatDurationHms(currentTimeMs),
                         style = MaterialTheme.typography.labelMedium,
                         color = TelemetryCyan
                     )
                     Text(
-                        text = "/${project.totalDurationMs / 1000}s",
+                        text = "/${formatDurationHms(project.totalDurationMs)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -5,21 +5,24 @@ import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.example.data.WorldAtlasData
+import com.example.model.AnimationScene
 import com.example.model.GpsPoint
-import com.example.model.MapKeyframe
 import com.example.model.MapStyle
 import com.example.model.MarkerStyle
 import com.example.model.RouteStyle
+import com.example.model.SceneType
 import com.example.model.TransitionStyle
 import com.example.model.VideoProject
+import com.example.model.formatDurationHms
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sin
@@ -27,27 +30,27 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
- * Pure Android Canvas Vector Map & GeoLayers-3 Style Animation Renderer.
- * Used identically for 60fps Live Compose Preview and 30fps Offscreen MP4 Video Export.
+ * Renders REAL public Slippy Map Tiles (Satellite, Dark Matter, OSM Street, Terrain Topo)
+ * blended seamlessly with GeoLayers-3 vector highlights, country polygon glows,
+ * animated flight arcs, title cards, blank pauses, and HUD telemetry.
  */
-class MapCanvasRenderer {
+class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
 
     data class CameraState(
         val lat: Double,
         val lon: Double,
         val zoom: Float,
         val bearing: Float,
-        val activeKeyframeIndex: Int,
-        val segmentProgress: Float,
+        val activeSceneIndex: Int,
+        val sceneProgress: Float,
         val beatEnergy: Float
     )
 
     private val oceanPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val landFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val landGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val cityRoadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -66,6 +69,22 @@ class MapCanvasRenderer {
     }
 
     private val reusablePath = Path()
+    private val srcRect = Rect()
+    private val dstRect = RectF()
+
+    fun findSceneAt(project: VideoProject, timeMs: Long): Triple<Int, AnimationScene?, Long> {
+        val scenes = project.scenes
+        if (scenes.isEmpty()) return Triple(0, null, 0L)
+        var acc = 0L
+        for (i in scenes.indices) {
+            val s = scenes[i]
+            if (timeMs < acc + s.durationMs || i == scenes.lastIndex) {
+                return Triple(i, s, (timeMs - acc).coerceIn(0L, s.durationMs))
+            }
+            acc += s.durationMs
+        }
+        return Triple(scenes.lastIndex, scenes.last(), scenes.last().durationMs)
+    }
 
     fun computeCameraAt(
         project: VideoProject,
@@ -77,67 +96,60 @@ class MapCanvasRenderer {
             return manualCameraOverride.copy(beatEnergy = beatEnergy)
         }
 
-        val kfs = project.keyframes
-        if (kfs.isEmpty()) {
-            return CameraState(23.8103, 90.4125, 3.2f, 0f, 0, 0f, beatEnergy)
-        }
-        if (kfs.size == 1) {
-            val k = kfs.first()
-            val orbit = if (k.transition == TransitionStyle.ORBIT_SWEEP) {
-                (timeMs / project.totalDurationMs.coerceAtLeast(1L).toFloat()) * 45f
-            } else 0f
-            return CameraState(k.lat, k.lon, k.zoom, k.bearing + orbit, 0, 1f, beatEnergy)
+        val scenes = project.scenes
+        if (scenes.isEmpty()) {
+            return CameraState(23.8103, 90.4125, 6.5f, 0f, 0, 0f, beatEnergy)
         }
 
-        val clampedTime = timeMs.coerceIn(0L, project.totalDurationMs)
-        var fromIdx = 0
-        for (i in kfs.indices) {
-            if (clampedTime >= kfs[i].timeMs) fromIdx = i else break
-        }
-        val toIdx = (fromIdx + 1).coerceAtMost(kfs.lastIndex)
-        val from = kfs[fromIdx]
-        val to = kfs[toIdx]
-
-        if (fromIdx == toIdx) {
-            val remaining = (project.totalDurationMs - from.timeMs).coerceAtLeast(1L)
-            val tailT = ((clampedTime - from.timeMs).toFloat() / remaining).coerceIn(0f, 1f)
-            val gentleZoom = from.zoom + tailT * 0.8f
-            val gentleBearing = from.bearing + tailT * 12f
-            return CameraState(from.lat, from.lon, gentleZoom, gentleBearing, fromIdx, 1f, beatEnergy)
+        val (idx, active, localTimeMs) = findSceneAt(project, timeMs)
+        if (active == null) {
+            return CameraState(23.8103, 90.4125, 6.5f, 0f, 0, 0f, beatEnergy)
         }
 
-        val span = (to.timeMs - from.timeMs).coerceAtLeast(1L)
-        val holdEnd = from.timeMs + (from.holdMs.coerceAtMost(span / 2))
-        val rawT = if (clampedTime <= holdEnd) {
-            0f
+        val prev = if (idx > 0) {
+            // Find most recent non-blank scene before idx
+            scenes.subList(0, idx).lastOrNull { it.sceneType != SceneType.BLANK_PAUSE } ?: active
         } else {
-            ((clampedTime - holdEnd).toFloat() / (to.timeMs - holdEnd).coerceAtLeast(1L)).coerceIn(0f, 1f)
+            active.copy(zoom = (active.zoom - 3.5f).coerceAtLeast(2.0f))
         }
 
-        val easedT = when (to.transition) {
-            TransitionStyle.BEAT_SNAP -> easeOutExpo(rawT)
-            TransitionStyle.SMOOTH_GLIDE -> easeInOutCubic(rawT)
-            TransitionStyle.CINEMATIC_ARC, TransitionStyle.ORBIT_SWEEP -> easeInOutQuint(rawT)
+        val sceneProgress = (localTimeMs.toFloat() / active.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        val transDur = active.transitionMs.coerceIn(250L, active.durationMs)
+        val rawTransT = (localTimeMs.toFloat() / transDur).coerceIn(0f, 1f)
+
+        val easedT = when (active.transition) {
+            TransitionStyle.BEAT_SNAP -> easeOutExpo(rawTransT)
+            TransitionStyle.SMOOTH_GLIDE -> easeInOutCubic(rawTransT)
+            TransitionStyle.CINEMATIC_ARC, TransitionStyle.ORBIT_SWEEP -> easeInOutQuint(rawTransT)
         }
 
-        val lat = lerp(from.lat, to.lat, easedT.toDouble())
-        val lon = lerp(from.lon, to.lon, easedT.toDouble())
+        val lat = lerp(prev.lat, active.lat, easedT.toDouble())
+        val lon = lerp(prev.lon, active.lon, easedT.toDouble())
 
-        // Parabolic GeoLayers zoom-out arc proportional to geographic distance!
-        val distKm = InAppDecisionEngine.haversineKm(from.lat, from.lon, to.lat, to.lon)
-        val dipDepth = when (to.transition) {
-            TransitionStyle.CINEMATIC_ARC -> (ln(distKm.coerceAtLeast(10.0)) * 1.15).toFloat().coerceIn(0.8f, 8.5f)
-            TransitionStyle.ORBIT_SWEEP -> 2.8f
-            TransitionStyle.BEAT_SNAP -> 1.8f
-            TransitionStyle.SMOOTH_GLIDE -> 0.5f
+        val distKm = InAppDecisionEngine.haversineKm(prev.lat, prev.lon, active.lat, active.lon)
+        val dipDepth = when {
+            active.sceneType == SceneType.BLANK_PAUSE || active.sceneType == SceneType.TEXT_TITLE_CARD -> 0f
+            active.transition == TransitionStyle.CINEMATIC_ARC ->
+                (ln(distKm.coerceAtLeast(10.0)) * 0.75).toFloat().coerceIn(0.4f, 5.5f)
+            active.transition == TransitionStyle.BEAT_SNAP -> 1.4f
+            else -> 0.4f
         }
         val arcDip = sin(easedT * PI).toFloat() * dipDepth
-        val baseZoom = lerp(from.zoom.toDouble(), to.zoom.toDouble(), easedT.toDouble()).toFloat()
-        val beatZoomKick = if (project.showBeatPulse) beatEnergy * 0.35f else 0f
-        val zoom = (baseZoom - arcDip + beatZoomKick).coerceIn(1.1f, 36f)
-        val bearing = lerp(from.bearing.toDouble(), to.bearing.toDouble(), easedT.toDouble()).toFloat()
+        val baseZoom = lerp(prev.zoom.toDouble(), active.zoom.toDouble(), easedT.toDouble()).toFloat()
+        val slowPushZoom = if (active.sceneType != SceneType.BLANK_PAUSE) sceneProgress * 0.45f else 0f
+        val beatZoomKick = if (project.showBeatPulse) beatEnergy * 0.25f else 0f
+        val zoom = (baseZoom - arcDip + slowPushZoom + beatZoomKick).coerceIn(1.2f, 17.5f)
 
-        return CameraState(lat, lon, zoom, bearing, fromIdx, easedT, beatEnergy)
+        val orbitExtra = if (active.sceneType == SceneType.ORBIT_360) {
+            sceneProgress * 360f
+        } else if (active.transition == TransitionStyle.ORBIT_SWEEP) {
+            sceneProgress * 35f
+        } else {
+            0f
+        }
+        val bearing = lerp(prev.bearing.toDouble(), active.bearing.toDouble(), easedT.toDouble()).toFloat() + orbitExtra
+
+        return CameraState(lat, lon, zoom, bearing, idx, sceneProgress, beatEnergy)
     }
 
     fun renderFrame(
@@ -146,30 +158,37 @@ class MapCanvasRenderer {
         height: Float,
         project: VideoProject,
         timeMs: Long,
-        manualCameraOverride: CameraState? = null
+        manualCameraOverride: CameraState? = null,
+        isExportMode: Boolean = false
     ) {
-        val style = project.mapStyle
+        val (sceneIdx, activeScene, localTimeMs) = findSceneAt(project, timeMs)
+        val activeStyle = activeScene?.mapStyleOverride ?: project.mapStyle
+
+        // Handle BLANK_PAUSE ("কিছু দেখাবে না") cleanly!
+        if (manualCameraOverride == null && activeScene?.sceneType == SceneType.BLANK_PAUSE) {
+            canvas.drawColor(0xFF000000.toInt())
+            if (!isExportMode) {
+                // In studio preview only, show a subtle non-exported guide text so editor knows why screen is blank
+                monoPaint.textSize = 18f
+                monoPaint.color = 0x6694A3B8
+                val msg = "BLANK / PAUSE (${formatDurationHms(activeScene.durationMs - localTimeMs)} left)"
+                val tw = monoPaint.measureText(msg)
+                canvas.drawText(msg, (width - tw) * 0.5f, height * 0.5f, monoPaint)
+            }
+            return
+        }
+
         val cam = computeCameraAt(project, timeMs, manualCameraOverride)
 
-        // 1. Ocean Gradient Background
+        // 1. Ocean Base Background
         oceanPaint.shader = LinearGradient(
             0f, 0f, 0f, height,
-            style.oceanTopHex, style.oceanBottomHex, Shader.TileMode.CLAMP
+            activeStyle.oceanTopHex, activeStyle.oceanBottomHex, Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, width, height, oceanPaint)
 
-        // Subtle atmospheric radial spotlight
-        val atmosPaint = fillPaint
-        atmosPaint.shader = RadialGradient(
-            width * 0.5f, height * 0.45f, maxOf(width, height) * 0.7f,
-            (style.accentHex and 0x00FFFFFF) or 0x18000000,
-            0x00000000,
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, width, height, atmosPaint)
-        atmosPaint.shader = null
-
-        val pixelsPerWorldWidth = maxOf(width, height) * (1.25f.pow(cam.zoom - 1f))
+        // Standard Web Mercator World Pixel Size aligned with Slippy Map Tiles
+        val pixelsPerWorldWidth = (maxOf(width, height) * 0.62) * 2.0.pow((cam.zoom - 1f).toDouble())
         val centerMx = lonToMercatorX(cam.lon)
         val centerMy = latToMercatorY(cam.lat)
 
@@ -190,97 +209,223 @@ class MapCanvasRenderer {
             canvas.rotate(-cam.bearing, width * 0.5f, height * 0.5f)
         }
 
-        // 2. Graticule Latitude/Longitude Grid
+        // 2. Vector Continents Base (Instant zero-latency underlay when offline or before tiles load)
+        drawVectorBaseLayer(canvas, activeStyle, cam, ::projectX, ::projectY)
+
+        // 3. REAL Map Tiles Layer (Satellite / Dark Matter / OSM Street / Topo)
+        if (project.useRealMapTiles && tileEngine != null) {
+            drawRealMapTiles(
+                canvas = canvas,
+                width = width,
+                height = height,
+                style = activeStyle,
+                cam = cam,
+                pixelsPerWorldWidth = pixelsPerWorldWidth,
+                centerMx = centerMx,
+                centerMy = centerMy
+            )
+        }
+
+        // 4. Optional Graticule Grid
         if (project.showGrid) {
-            drawGraticule(canvas, width, height, style, cam, ::projectX, ::projectY)
+            drawGraticule(canvas, width, height, activeStyle, cam, ::projectX, ::projectY)
         }
 
-        // 3. Vector Continents & Islands
-        landFillPaint.color = style.landFillHex
-        landGlowPaint.color = style.landStrokeHex
-        landGlowPaint.strokeWidth = (1.4f + cam.zoom * 0.08f).coerceAtMost(3.5f)
-
-        for (poly in WorldAtlasData.landPolygons) {
-            reusablePath.reset()
-            val pts = poly.points
-            if (pts.size < 4) continue
-            var started = false
-            for (idx in pts.indices step 2) {
-                val px = projectX(pts[idx].toDouble())
-                val py = projectY(pts[idx + 1].toDouble())
-                if (!started) {
-                    reusablePath.moveTo(px, py)
-                    started = true
-                } else {
-                    reusablePath.lineTo(px, py)
-                }
+        // 5. Country Highlight Polygon Glow (for COUNTRY_HIGHLIGHT scenes!)
+        if (activeScene?.sceneType == SceneType.COUNTRY_HIGHLIGHT) {
+            val cName = activeScene.highlightCountry ?: activeScene.placeName
+            WorldAtlasData.countryHighlights[cName]?.let { poly ->
+                drawCountryHighlight(canvas, poly, activeStyle.accentHex, cam.sceneProgress, ::projectX, ::projectY)
             }
-            reusablePath.close()
-            canvas.drawPath(reusablePath, landFillPaint)
-            canvas.drawPath(reusablePath, landGlowPaint)
         }
 
-        // 4. Regional Borders & Major Rivers
-        borderPaint.color = (style.landStrokeHex and 0x00FFFFFF) or 0x77000000
-        borderPaint.strokeWidth = 1.6f
-        for (line in WorldAtlasData.regionalBorders) {
-            reusablePath.reset()
-            val pts = line.points
-            for (idx in pts.indices step 2) {
-                val px = projectX(pts[idx].toDouble())
-                val py = projectY(pts[idx + 1].toDouble())
-                if (idx == 0) reusablePath.moveTo(px, py) else reusablePath.lineTo(px, py)
-            }
-            canvas.drawPath(reusablePath, borderPaint)
-        }
-
-        // 5. Procedural City Street Grid & Topographic Contours around Keyframes when zoomed in
-        if (cam.zoom >= 6.5f) {
-            drawProceduralCityDetails(canvas, style, cam.zoom, project.keyframes, ::projectX, ::projectY)
-        }
-
-        // 6. Live GPS Breadcrumb Path (if recorded)
+        // 6. Live GPS Breadcrumb Path
         if (project.gpsTrack.size >= 2) {
             drawGpsTrack(canvas, project.gpsTrack, ::projectX, ::projectY)
         }
 
-        // 7. Animated Geodesic Route Arcs between Keyframes
-        if (project.routeStyle != RouteStyle.NONE && project.keyframes.size >= 2) {
-            drawAnimatedRoutes(
+        // 7. Animated Route Arc (for ROUTE_JOURNEY or multi-scene continuity)
+        if (project.routeStyle != RouteStyle.NONE && sceneIdx > 0 && activeScene?.sceneType == SceneType.ROUTE_JOURNEY) {
+            val prevScene = project.scenes.subList(0, sceneIdx)
+                .lastOrNull { it.sceneType != SceneType.BLANK_PAUSE && it.sceneType != SceneType.TEXT_TITLE_CARD }
+            if (prevScene != null) {
+                val transProgress = (localTimeMs.toFloat() / activeScene.transitionMs.coerceAtLeast(300L)).coerceIn(0f, 1f)
+                drawSingleAnimatedRoute(
+                    canvas = canvas,
+                    style = activeStyle,
+                    routeStyle = project.routeStyle,
+                    from = prevScene,
+                    to = activeScene,
+                    progress = transProgress,
+                    timeMs = timeMs,
+                    beatEnergy = cam.beatEnergy,
+                    projectX = ::projectX,
+                    projectY = ::projectY
+                )
+            }
+        }
+
+        // 8. Active Destination Pin & GeoLayers Callout
+        if (activeScene != null && activeScene.sceneType != SceneType.TEXT_TITLE_CARD) {
+            val appear = (localTimeMs / 450f).coerceIn(0f, 1f)
+            drawScenePinAndLabel(
                 canvas = canvas,
-                style = style,
-                routeStyle = project.routeStyle,
-                keyframes = project.keyframes,
+                style = activeStyle,
+                scene = activeScene,
+                appearProgress = appear,
                 timeMs = timeMs,
-                totalDurationMs = project.totalDurationMs,
                 beatEnergy = cam.beatEnergy,
                 projectX = ::projectX,
                 projectY = ::projectY
             )
         }
 
-        // 8. Destination Markers & GeoLayers Callout Badges
-        drawKeyframeMarkers(
-            canvas = canvas,
-            style = style,
-            keyframes = project.keyframes,
-            timeMs = timeMs,
-            beatEnergy = cam.beatEnergy,
-            projectX = ::projectX,
-            projectY = ::projectY
-        )
-
         canvas.restore()
 
-        // 9. Beat-Reactive Edge Vignette Pulse
+        // 9. Title Card Overlay (for TEXT_TITLE_CARD scenes)
+        if (manualCameraOverride == null && activeScene?.sceneType == SceneType.TEXT_TITLE_CARD) {
+            drawTitleCardOverlay(canvas, width, height, activeStyle, activeScene, localTimeMs)
+        }
+
+        // 10. Beat-Reactive Edge Pulse
         if (project.showBeatPulse && cam.beatEnergy > 0.05f) {
-            strokePaint.color = (style.accentHex and 0x00FFFFFF) or ((cam.beatEnergy * 95).toInt() shl 24)
+            strokePaint.color = (activeStyle.accentHex and 0x00FFFFFF) or ((cam.beatEnergy * 95).toInt() shl 24)
             strokePaint.strokeWidth = 6f + cam.beatEnergy * 8f
             canvas.drawRect(0f, 0f, width, height, strokePaint)
         }
 
-        // 10. GeoLayers Pro HUD Overlay (Compass, Coordinates, Timecode)
-        drawHudOverlay(canvas, width, height, project, cam, timeMs)
+        // 11. GeoLayers Pro HUD Overlay
+        drawHudOverlay(canvas, width, height, project, activeStyle, cam, timeMs)
+    }
+
+    private fun drawRealMapTiles(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        style: MapStyle,
+        cam: CameraState,
+        pixelsPerWorldWidth: Double,
+        centerMx: Double,
+        centerMy: Double
+    ) {
+        val engine = tileEngine ?: return
+        val tileZ = floor(cam.zoom.toDouble()).toInt().coerceIn(1, 17)
+        val n = 1 shl tileZ
+
+        // Determine visible world bounds (with extra margin when rotated)
+        val margin = if (abs(cam.bearing) > 1f) 0.35 else 0.05
+        val halfWFrac = (width * (0.5 + margin)) / pixelsPerWorldWidth
+        val halfHFrac = (height * (0.5 + margin)) / pixelsPerWorldWidth
+
+        val minTx = floor((centerMx - halfWFrac) * n).toInt()
+        val maxTx = floor((centerMx + halfWFrac) * n).toInt()
+        val minTy = floor((centerMy - halfHFrac) * n).toInt().coerceIn(0, n - 1)
+        val maxTy = floor((centerMy + halfHFrac) * n).toInt().coerceIn(0, n - 1)
+
+        // Guard tile loop bounds
+        if ((maxTx - minTx) > 16 || (maxTy - minTy) > 16) return
+
+        for (tx in minTx..maxTx) {
+            for (ty in minTy..maxTy) {
+                val leftFrac = tx.toDouble() / n
+                val topFrac = ty.toDouble() / n
+                val rightFrac = (tx + 1).toDouble() / n
+                val bottomFrac = (ty + 1).toDouble() / n
+
+                val screenL = (width * 0.5 + (leftFrac - centerMx) * pixelsPerWorldWidth).toFloat()
+                val screenT = (height * 0.5 + (topFrac - centerMy) * pixelsPerWorldWidth).toFloat()
+                val screenR = (width * 0.5 + (rightFrac - centerMx) * pixelsPerWorldWidth).toFloat()
+                val screenB = (height * 0.5 + (bottomFrac - centerMy) * pixelsPerWorldWidth).toFloat()
+                dstRect.set(screenL - 0.5f, screenT - 0.5f, screenR + 0.5f, screenB + 0.5f)
+
+                val wrappedTx = ((tx % n) + n) % n
+                drawSingleTileLookup(canvas, engine.getTileOrParent(style, tileZ, wrappedTx, ty, false), tileZ, wrappedTx, ty)
+
+                if (style == MapStyle.SATELLITE_HYBRID) {
+                    drawSingleTileLookup(canvas, engine.getTileOrParent(style, tileZ, wrappedTx, ty, true), tileZ, wrappedTx, ty)
+                }
+            }
+        }
+    }
+
+    private fun drawSingleTileLookup(
+        canvas: Canvas,
+        lookup: RealMapTileEngine.TileLookupResult?,
+        targetZ: Int,
+        targetX: Int,
+        targetY: Int
+    ) {
+        if (lookup == null) return
+        val bmp = lookup.bitmap
+        if (lookup.isExactZoom) {
+            srcRect.set(0, 0, bmp.width, bmp.height)
+            canvas.drawBitmap(bmp, srcRect, dstRect, tilePaint)
+        } else {
+            val zDiff = targetZ - lookup.sourceZ
+            val divisor = 1 shl zDiff
+            val subX = targetX - (lookup.sourceX shl zDiff)
+            val subY = targetY - (lookup.sourceY shl zDiff)
+            val sw = bmp.width.toFloat() / divisor
+            val sh = bmp.height.toFloat() / divisor
+            srcRect.set(
+                (subX * sw).toInt(),
+                (subY * sh).toInt(),
+                ((subX + 1) * sw).toInt(),
+                ((subY + 1) * sh).toInt()
+            )
+            canvas.drawBitmap(bmp, srcRect, dstRect, tilePaint)
+        }
+    }
+
+    private fun drawVectorBaseLayer(
+        canvas: Canvas,
+        style: MapStyle,
+        cam: CameraState,
+        projectX: (Double) -> Float,
+        projectY: (Double) -> Float
+    ) {
+        landFillPaint.color = style.landFillHex
+        landGlowPaint.color = style.landStrokeHex
+        landGlowPaint.strokeWidth = 1.4f
+
+        for (poly in WorldAtlasData.landPolygons) {
+            reusablePath.reset()
+            val pts = poly.points
+            if (pts.size < 4) continue
+            for (idx in pts.indices step 2) {
+                val px = projectX(pts[idx].toDouble())
+                val py = projectY(pts[idx + 1].toDouble())
+                if (idx == 0) reusablePath.moveTo(px, py) else reusablePath.lineTo(px, py)
+            }
+            reusablePath.close()
+            canvas.drawPath(reusablePath, landFillPaint)
+            canvas.drawPath(reusablePath, landGlowPaint)
+        }
+    }
+
+    private fun drawCountryHighlight(
+        canvas: Canvas,
+        pts: FloatArray,
+        accentHex: Int,
+        progress: Float,
+        projectX: (Double) -> Float,
+        projectY: (Double) -> Float
+    ) {
+        reusablePath.reset()
+        for (idx in pts.indices step 2) {
+            val px = projectX(pts[idx].toDouble())
+            val py = projectY(pts[idx + 1].toDouble())
+            if (idx == 0) reusablePath.moveTo(px, py) else reusablePath.lineTo(px, py)
+        }
+        reusablePath.close()
+
+        val pulseAlpha = (45 + (sin(progress * PI * 4) * 20).toInt()).coerceIn(25, 85)
+        fillPaint.color = (accentHex and 0x00FFFFFF) or (pulseAlpha shl 24)
+        canvas.drawPath(reusablePath, fillPaint)
+
+        strokePaint.color = accentHex
+        strokePaint.strokeWidth = 4.2f
+        canvas.drawPath(reusablePath, strokePaint)
     }
 
     private fun drawGraticule(
@@ -302,50 +447,11 @@ class MapCanvasRenderer {
         }
         for (lon in -180..180 step stepDeg) {
             val x = projectX(lon.toDouble())
-            if (x in -50f..(width + 50f)) {
-                canvas.drawLine(x, 0f, x, height, gridPaint)
-            }
+            if (x in -50f..(width + 50f)) canvas.drawLine(x, 0f, x, height, gridPaint)
         }
         for (lat in -75..75 step stepDeg) {
             val y = projectY(lat.toDouble())
-            if (y in -50f..(height + 50f)) {
-                canvas.drawLine(0f, y, width, y, gridPaint)
-            }
-        }
-    }
-
-    private fun drawProceduralCityDetails(
-        canvas: Canvas,
-        style: MapStyle,
-        zoom: Float,
-        keyframes: List<MapKeyframe>,
-        projectX: (Double) -> Float,
-        projectY: (Double) -> Float
-    ) {
-        val alpha = (((zoom - 6.5f) / 6f).coerceIn(0f, 1f) * 110).toInt()
-        cityRoadPaint.color = (style.landStrokeHex and 0x00FFFFFF) or (alpha shl 24)
-        cityRoadPaint.strokeWidth = 1.2f
-
-        for (kf in keyframes) {
-            val cx = projectX(kf.lon)
-            val cy = projectY(kf.lat)
-            // Topographic elevation rings around destination
-            for (ring in 1..4) {
-                val r = ring * (26f + (zoom - 6f) * 6f)
-                canvas.drawCircle(cx, cy, r, cityRoadPaint)
-            }
-            // Radial arterial vector streets
-            for (angleDeg in 0 until 360 step 45) {
-                val rad = Math.toRadians(angleDeg.toDouble())
-                val len = 95f + (zoom - 6f) * 18f
-                canvas.drawLine(
-                    cx + (cos(rad) * 14f).toFloat(),
-                    cy + (sin(rad) * 14f).toFloat(),
-                    cx + (cos(rad) * len).toFloat(),
-                    cy + (sin(rad) * len).toFloat(),
-                    cityRoadPaint
-                )
-            }
+            if (y in -50f..(height + 50f)) canvas.drawLine(0f, y, width, y, gridPaint)
         }
     }
 
@@ -375,155 +481,160 @@ class MapCanvasRenderer {
         canvas.drawCircle(projectX(last.lon), projectY(last.lat), 8f, fillPaint)
     }
 
-    private fun drawAnimatedRoutes(
+    private fun drawSingleAnimatedRoute(
         canvas: Canvas,
         style: MapStyle,
         routeStyle: RouteStyle,
-        keyframes: List<MapKeyframe>,
+        from: AnimationScene,
+        to: AnimationScene,
+        progress: Float,
         timeMs: Long,
-        totalDurationMs: Long,
         beatEnergy: Float,
         projectX: (Double) -> Float,
         projectY: (Double) -> Float
     ) {
-        for (i in 0 until keyframes.lastIndex) {
-            val from = keyframes[i]
-            val to = keyframes[i + 1]
-            if (timeMs < from.timeMs) continue
+        if (progress <= 0.01f) return
+        val x1 = projectX(from.lon)
+        val y1 = projectY(from.lat)
+        val x2 = projectX(to.lon)
+        val y2 = projectY(to.lat)
 
-            val span = (to.timeMs - from.timeMs).coerceAtLeast(1L)
-            val progress = ((timeMs - from.timeMs).toFloat() / span).coerceIn(0f, 1f)
-            if (progress <= 0.01f) continue
+        val midX = (x1 + x2) * 0.5f
+        val midY = (y1 + y2) * 0.5f
+        val distPx = sqrt((x2 - x1).pow(2) + (y2 - y1).pow(2))
+        val curveLift = (distPx * 0.22f).coerceIn(18f, 180f)
+        val ctrlX = midX
+        val ctrlY = midY - curveLift
 
-            val x1 = projectX(from.lon)
-            val y1 = projectY(from.lat)
-            val x2 = projectX(to.lon)
-            val y2 = projectY(to.lat)
+        reusablePath.reset()
+        val steps = 36
+        val activeSteps = (steps * progress).toInt().coerceAtLeast(1)
+        var headX = x1
+        var headY = y1
 
-            val midX = (x1 + x2) * 0.5f
-            val midY = (y1 + y2) * 0.5f
-            val distPx = sqrt((x2 - x1).pow(2) + (y2 - y1).pow(2))
-            val curveLift = (distPx * 0.22f).coerceIn(18f, 180f)
-            val ctrlX = midX
-            val ctrlY = midY - curveLift
+        for (s in 0..activeSteps) {
+            val t = s.toFloat() / steps
+            val inv = 1f - t
+            val px = inv * inv * x1 + 2f * inv * t * ctrlX + t * t * x2
+            val py = inv * inv * y1 + 2f * inv * t * ctrlY + t * t * y2
+            if (s == 0) reusablePath.moveTo(px, py) else reusablePath.lineTo(px, py)
+            headX = px
+            headY = py
+        }
 
-            reusablePath.reset()
-            val steps = 36
-            val activeSteps = (steps * progress).toInt().coerceAtLeast(1)
-            var headX = x1
-            var headY = y1
+        routeGlowPaint.color = (style.routeHex and 0x00FFFFFF) or ((90 + beatEnergy * 90).toInt() shl 24)
+        routeGlowPaint.strokeWidth = 10f + beatEnergy * 5f
+        canvas.drawPath(reusablePath, routeGlowPaint)
 
-            for (s in 0..activeSteps) {
-                val t = s.toFloat() / steps
-                val inv = 1f - t
-                val px = inv * inv * x1 + 2f * inv * t * ctrlX + t * t * x2
-                val py = inv * inv * y1 + 2f * inv * t * ctrlY + t * t * y2
-                if (s == 0) reusablePath.moveTo(px, py) else reusablePath.lineTo(px, py)
-                headX = px
-                headY = py
-            }
+        routePaint.color = style.routeHex
+        routePaint.strokeWidth = 4.5f
+        routePaint.pathEffect = if (routeStyle == RouteStyle.DASHED_TELEMETRY) {
+            DashPathEffect(floatArrayOf(16f, 10f), -(timeMs / 20f))
+        } else null
+        canvas.drawPath(reusablePath, routePaint)
+        routePaint.pathEffect = null
 
-            routeGlowPaint.color = (style.routeHex and 0x00FFFFFF) or ((85 + beatEnergy * 90).toInt() shl 24)
-            routeGlowPaint.strokeWidth = 10f + beatEnergy * 5f
-            canvas.drawPath(reusablePath, routeGlowPaint)
-
-            routePaint.color = style.routeHex
-            routePaint.strokeWidth = 4.2f
-            routePaint.pathEffect = if (routeStyle == RouteStyle.DASHED_TELEMETRY) {
-                DashPathEffect(floatArrayOf(16f, 10f), -(timeMs / 20f))
-            } else {
-                null
-            }
-            canvas.drawPath(reusablePath, routePaint)
-            routePaint.pathEffect = null
-
-            // Glowing tracer head while flying
-            if (progress < 0.99f) {
-                fillPaint.color = 0xFFFFFFFF.toInt()
-                canvas.drawCircle(headX, headY, 6.5f + beatEnergy * 3f, fillPaint)
-                fillPaint.color = style.routeHex
-                canvas.drawCircle(headX, headY, 12f + beatEnergy * 6f, fillPaint.apply { alpha = 90 })
-                fillPaint.alpha = 255
-            }
+        if (progress < 0.99f) {
+            fillPaint.color = 0xFFFFFFFF.toInt()
+            canvas.drawCircle(headX, headY, 6.5f + beatEnergy * 3f, fillPaint)
+            fillPaint.color = (style.routeHex and 0x00FFFFFF) or 0x66000000
+            canvas.drawCircle(headX, headY, 13f + beatEnergy * 6f, fillPaint)
         }
     }
 
-    private fun drawKeyframeMarkers(
+    private fun drawScenePinAndLabel(
         canvas: Canvas,
         style: MapStyle,
-        keyframes: List<MapKeyframe>,
+        scene: AnimationScene,
+        appearProgress: Float,
         timeMs: Long,
         beatEnergy: Float,
         projectX: (Double) -> Float,
         projectY: (Double) -> Float
     ) {
-        keyframes.forEachIndexed { idx, kf ->
-            val appearProgress = if (idx == 0) {
-                1f
-            } else {
-                val delta = timeMs - (kf.timeMs - 500L)
-                (delta / 500f).coerceIn(0f, 1f)
+        val x = projectX(scene.lon)
+        val y = projectY(scene.lat)
+        val pulseRadius = 18f + ((timeMs % 1200L) / 1200f) * 24f + beatEnergy * 10f
+
+        strokePaint.color = (style.accentHex and 0x00FFFFFF) or ((190 * appearProgress).toInt() shl 24)
+        strokePaint.strokeWidth = 2.6f
+        when (scene.markerStyle) {
+            MarkerStyle.PULSE_PIN, MarkerStyle.RADAR_RING -> {
+                canvas.drawCircle(x, y, pulseRadius, strokePaint)
+                canvas.drawCircle(x, y, pulseRadius * 0.55f, strokePaint)
             }
-            if (appearProgress <= 0.02f) return@forEachIndexed
-
-            val x = projectX(kf.lon)
-            val y = projectY(kf.lat)
-            val pulseRadius = 18f + ((timeMs % 1200L) / 1200f) * 24f + beatEnergy * 10f
-
-            // Outer pulse/reticle
-            strokePaint.color = (style.accentHex and 0x00FFFFFF) or ((180 * appearProgress).toInt() shl 24)
-            strokePaint.strokeWidth = 2.4f
-            when (kf.markerStyle) {
-                MarkerStyle.PULSE_PIN, MarkerStyle.RADAR_RING -> {
-                    canvas.drawCircle(x, y, pulseRadius, strokePaint)
-                    canvas.drawCircle(x, y, pulseRadius * 0.55f, strokePaint)
-                }
-                MarkerStyle.TARGET_RETICLE -> {
-                    val r = 20f + beatEnergy * 6f
-                    canvas.drawCircle(x, y, r, strokePaint)
-                    canvas.drawLine(x - r - 8f, y, x - r + 5f, y, strokePaint)
-                    canvas.drawLine(x + r - 5f, y, x + r + 8f, y, strokePaint)
-                    canvas.drawLine(x, y - r - 8f, x, y - r + 5f, strokePaint)
-                    canvas.drawLine(x, y + r - 5f, x, y + r + 8f, strokePaint)
-                }
-                MarkerStyle.BADGE_FLAG -> {
-                    canvas.drawLine(x, y, x, y - 26f, strokePaint)
-                }
+            MarkerStyle.TARGET_RETICLE -> {
+                val r = 20f + beatEnergy * 6f
+                canvas.drawCircle(x, y, r, strokePaint)
+                canvas.drawLine(x - r - 8f, y, x - r + 5f, y, strokePaint)
+                canvas.drawLine(x + r - 5f, y, x + r + 8f, y, strokePaint)
+                canvas.drawLine(x, y - r - 8f, x, y - r + 5f, strokePaint)
+                canvas.drawLine(x, y + r - 5f, x, y + r + 8f, strokePaint)
             }
+            MarkerStyle.BADGE_FLAG -> {
+                canvas.drawLine(x, y, x, y - 26f, strokePaint)
+            }
+        }
 
-            // Core dot
-            fillPaint.color = style.accentHex
-            canvas.drawCircle(x, y, 7.5f * appearProgress, fillPaint)
-            fillPaint.color = 0xFFFFFFFF.toInt()
-            canvas.drawCircle(x, y, 3.2f * appearProgress, fillPaint)
+        fillPaint.color = style.accentHex
+        canvas.drawCircle(x, y, 7.5f * appearProgress, fillPaint)
+        fillPaint.color = 0xFFFFFFFF.toInt()
+        canvas.drawCircle(x, y, 3.2f * appearProgress, fillPaint)
 
-            // Floating Glassmorphic Callout Label
-            textPaint.textSize = 24f
-            monoPaint.textSize = 15f
-            val title = kf.placeName
-            val sub = kf.subtitle.ifBlank { "${"%.2f".format(kf.lat)}°, ${"%.2f".format(kf.lon)}°" }
-            val titleW = textPaint.measureText(title)
-            val subW = monoPaint.measureText(sub)
-            val boxW = maxOf(titleW, subW) + 28f
-            val boxH = 54f
-            val boxLeft = x + 16f
-            val boxTop = y - 62f
+        textPaint.textSize = 24f
+        monoPaint.textSize = 15f
+        val title = scene.placeName
+        val sub = scene.subtitle.ifBlank { "${"%.2f".format(scene.lat)}°, ${"%.2f".format(scene.lon)}°" }
+        val titleW = textPaint.measureText(title)
+        val subW = monoPaint.measureText(sub)
+        val boxW = maxOf(titleW, subW) + 28f
+        val boxH = 54f
+        val boxLeft = x + 16f
+        val boxTop = y - 62f
 
-            fillPaint.color = style.labelBgHex
-            fillPaint.alpha = (225 * appearProgress).toInt()
-            val rect = RectF(boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
-            canvas.drawRoundRect(rect, 12f, 12f, fillPaint)
-            fillPaint.alpha = 255
+        fillPaint.color = style.labelBgHex
+        fillPaint.alpha = (230 * appearProgress).toInt()
+        val rect = RectF(boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
+        canvas.drawRoundRect(rect, 12f, 12f, fillPaint)
+        fillPaint.alpha = 255
 
-            strokePaint.color = style.accentHex
-            strokePaint.strokeWidth = 1.8f
-            canvas.drawRoundRect(rect, 12f, 12f, strokePaint)
+        strokePaint.color = style.accentHex
+        strokePaint.strokeWidth = 1.8f
+        canvas.drawRoundRect(rect, 12f, 12f, strokePaint)
 
-            textPaint.color = style.labelTextHex
-            canvas.drawText(title, boxLeft + 14f, boxTop + 26f, textPaint)
+        textPaint.color = style.labelTextHex
+        canvas.drawText(title, boxLeft + 14f, boxTop + 26f, textPaint)
 
+        monoPaint.color = style.accentHex
+        canvas.drawText(sub, boxLeft + 14f, boxTop + 45f, monoPaint)
+    }
+
+    private fun drawTitleCardOverlay(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        style: MapStyle,
+        scene: AnimationScene,
+        localTimeMs: Long
+    ) {
+        val fade = (localTimeMs / 400f).coerceIn(0f, 1f)
+        fillPaint.color = (0xCC070B12.toInt())
+        canvas.drawRect(0f, 0f, width, height, fillPaint)
+
+        textPaint.textSize = (width * 0.045f).coerceIn(28f, 52f)
+        textPaint.color = style.labelTextHex
+        textPaint.alpha = (255 * fade).toInt()
+        val tw = textPaint.measureText(scene.placeName)
+        canvas.drawText(scene.placeName, (width - tw) * 0.5f, height * 0.48f, textPaint)
+        textPaint.alpha = 255
+
+        if (scene.subtitle.isNotBlank()) {
+            monoPaint.textSize = (width * 0.022f).coerceIn(15f, 24f)
             monoPaint.color = style.accentHex
-            canvas.drawText(sub, boxLeft + 14f, boxTop + 45f, monoPaint)
+            monoPaint.alpha = (255 * fade).toInt()
+            val sw = monoPaint.measureText(scene.subtitle)
+            canvas.drawText(scene.subtitle, (width - sw) * 0.5f, height * 0.56f, monoPaint)
+            monoPaint.alpha = 255
         }
     }
 
@@ -532,56 +643,53 @@ class MapCanvasRenderer {
         width: Float,
         height: Float,
         project: VideoProject,
+        style: MapStyle,
         cam: CameraState,
         timeMs: Long
     ) {
-        val style = project.mapStyle
-
         if (project.showCoordinatesHud) {
             val latDir = if (cam.lat >= 0) "N" else "S"
             val lonDir = if (cam.lon >= 0) "E" else "W"
             val hudText = "${"%.3f".format(abs(cam.lat))}°$latDir  ${"%.3f".format(abs(cam.lon))}°$lonDir  •  Z${"%.1f".format(cam.zoom)}"
-            monoPaint.textSize = 16f
-            val w = monoPaint.measureText(hudText) + 24f
+            monoPaint.textSize = 15f
+            val w = monoPaint.measureText(hudText) + 22f
             fillPaint.color = style.labelBgHex
-            canvas.drawRoundRect(RectF(18f, height - 48f, 18f + w, height - 16f), 8f, 8f, fillPaint)
+            canvas.drawRoundRect(RectF(16f, height - 44f, 16f + w, height - 14f), 8f, 8f, fillPaint)
             monoPaint.color = style.accentHex
-            canvas.drawText(hudText, 30f, height - 27f, monoPaint)
+            canvas.drawText(hudText, 27f, height - 24f, monoPaint)
 
-            // Timecode on bottom right
-            val sec = timeMs / 1000.0
-            val tc = "${"%.1f".format(sec)}s / ${project.totalDurationMs / 1000}s"
+            val tc = "${formatDurationHms(timeMs)} / ${formatDurationHms(project.totalDurationMs)}"
             val tcW = monoPaint.measureText(tc) + 22f
             fillPaint.color = style.labelBgHex
-            canvas.drawRoundRect(RectF(width - tcW - 18f, height - 48f, width - 18f, height - 16f), 8f, 8f, fillPaint)
+            canvas.drawRoundRect(RectF(width - tcW - 16f, height - 44f, width - 16f, height - 14f), 8f, 8f, fillPaint)
             monoPaint.color = style.labelTextHex
-            canvas.drawText(tc, width - tcW - 7f, height - 27f, monoPaint)
+            canvas.drawText(tc, width - tcW - 5f, height - 24f, monoPaint)
         }
 
         if (project.showCompass) {
-            val cx = width - 42f
-            val cy = 44f
+            val cx = width - 40f
+            val cy = 42f
             fillPaint.color = style.labelBgHex
-            canvas.drawCircle(cx, cy, 22f, fillPaint)
+            canvas.drawCircle(cx, cy, 20f, fillPaint)
             strokePaint.color = style.accentHex
             strokePaint.strokeWidth = 1.6f
-            canvas.drawCircle(cx, cy, 22f, strokePaint)
+            canvas.drawCircle(cx, cy, 20f, strokePaint)
 
             canvas.save()
             canvas.rotate(-cam.bearing, cx, cy)
             fillPaint.color = 0xFFFF4D6D.toInt()
             val northPath = Path().apply {
-                moveTo(cx, cy - 14f)
-                lineTo(cx - 5f, cy + 2f)
-                lineTo(cx + 5f, cy + 2f)
+                moveTo(cx, cy - 13f)
+                lineTo(cx - 4.5f, cy + 2f)
+                lineTo(cx + 4.5f, cy + 2f)
                 close()
             }
             canvas.drawPath(northPath, fillPaint)
             fillPaint.color = style.labelTextHex
             val southPath = Path().apply {
-                moveTo(cx, cy + 14f)
-                lineTo(cx - 5f, cy + 2f)
-                lineTo(cx + 5f, cy + 2f)
+                moveTo(cx, cy + 13f)
+                lineTo(cx - 4.5f, cy + 2f)
+                lineTo(cx + 4.5f, cy + 2f)
                 close()
             }
             canvas.drawPath(southPath, fillPaint)
@@ -599,15 +707,13 @@ class MapCanvasRenderer {
             val d = abs(wrapped - b)
             if (d < minDelta) minDelta = d
         }
-        return if (minDelta <= 140L) {
-            (1f - minDelta / 140f).pow(2)
-        } else 0f
+        return if (minDelta <= 140L) (1f - minDelta / 140f).pow(2) else 0f
     }
 
     private fun lonToMercatorX(lon: Double): Double = (lon + 180.0) / 360.0
 
     private fun latToMercatorY(lat: Double): Double {
-        val clamped = lat.coerceIn(-85.0, 85.0)
+        val clamped = lat.coerceIn(-85.0511, 85.0511)
         val rad = Math.toRadians(clamped)
         return (1.0 - ln(tan(rad) + 1.0 / cos(rad)) / PI) / 2.0
     }

@@ -11,7 +11,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AspectRatioPreset
 import com.example.ui.components.AiBrainPanel
 import com.example.ui.components.AudioSyncPanel
+import com.example.ui.components.ExportOptionsDialog
 import com.example.ui.components.ExportProgressDialog
 import com.example.ui.components.LiveGpsPanel
 import com.example.ui.components.MapPreviewViewport
@@ -98,13 +98,14 @@ fun GeoMotionStudioScreen(
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val currentTimeMs by viewModel.currentTimeMs.collectAsStateWithLifecycle()
-    val selectedKeyframeId by viewModel.selectedKeyframeId.collectAsStateWithLifecycle()
+    val selectedSceneId by viewModel.selectedSceneId.collectAsStateWithLifecycle()
     val manualCamera by viewModel.manualCamera.collectAsStateWithLifecycle()
     val promptText by viewModel.promptText.collectAsStateWithLifecycle()
     val decisionReport by viewModel.decisionReport.collectAsStateWithLifecycle()
     val audioBusy by viewModel.audioBusy.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
+    val tileVersion by viewModel.tileEngine.tileVersion.collectAsStateWithLifecycle()
 
     val isGpsTracking by viewModel.locationTracker.isTracking.collectAsStateWithLifecycle()
     val gpsStatus by viewModel.locationTracker.status.collectAsStateWithLifecycle()
@@ -112,10 +113,11 @@ fun GeoMotionStudioScreen(
     val gpsDistanceKm by viewModel.locationTracker.totalDistanceKm.collectAsStateWithLifecycle()
 
     var showPlaceSearch by remember { mutableStateOf(false) }
+    var searchAsCountryHighlight by remember { mutableStateOf(false) }
     var showProjectsSheet by remember { mutableStateOf(false) }
+    var showExportOptions by remember { mutableStateOf(false) }
     var isListeningVoice by remember { mutableStateOf(false) }
 
-    // Back button behavior for secondary tabs
     BackHandler(enabled = activeTab != StudioTab.AI_BRAIN) {
         viewModel.selectTab(StudioTab.AI_BRAIN)
     }
@@ -126,31 +128,21 @@ fun GeoMotionStudioScreen(
         viewModel.clearStatusToast()
     }
 
-    // Audio Picker (SAF OpenDocument - zero storage permissions required)
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            viewModel.importAudioUri(uri)
-        }
+        if (uri != null) viewModel.importAudioUri(uri)
     }
 
-    // Location Permission Launcher for Live GPS Tracking
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) {
-            viewModel.locationTracker.startTracking()
-        } else {
-            scope.launch {
-                snackbarHostState.showSnackbar("Location permission is needed for real-time GPS tracking.")
-            }
-        }
+        if (granted) viewModel.locationTracker.startTracking()
+        else scope.launch { snackbarHostState.showSnackbar("Location permission is needed for live GPS tracking.") }
     }
 
-    // Speech Recognizer for in-app Voice Input
     val speechRecognizer = remember {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
             SpeechRecognizer.createSpeechRecognizer(context)
@@ -158,16 +150,12 @@ fun GeoMotionStudioScreen(
     }
 
     DisposableEffect(speechRecognizer) {
-        onDispose {
-            runCatching { speechRecognizer?.destroy() }
-        }
+        onDispose { runCatching { speechRecognizer?.destroy() } }
     }
 
     fun startVoiceRecognition() {
         if (speechRecognizer == null) {
-            scope.launch {
-                snackbarHostState.showSnackbar("Voice input unavailable on this device — type your prompt above!")
-            }
+            scope.launch { snackbarHostState.showSnackbar("Voice input unavailable on this device — type your prompt above!") }
             return
         }
         isListeningVoice = true
@@ -179,23 +167,16 @@ fun GeoMotionStudioScreen(
             override fun onEndOfSpeech() { isListeningVoice = false }
             override fun onError(error: Int) {
                 isListeningVoice = false
-                scope.launch {
-                    snackbarHostState.showSnackbar("Voice capture stopped. Try typing or speaking clearly.")
-                }
+                scope.launch { snackbarHostState.showSnackbar("Voice capture stopped. Try typing or speaking clearly.") }
             }
             override fun onResults(results: Bundle?) {
                 isListeningVoice = false
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val spoken = matches?.firstOrNull()
-                if (!spoken.isNullOrBlank()) {
-                    viewModel.generateFromPrompt(spoken)
-                }
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!spoken.isNullOrBlank()) viewModel.generateFromPrompt(spoken)
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (!partial.isNullOrBlank()) {
-                    viewModel.updatePromptText(partial)
-                }
+                if (!partial.isNullOrBlank()) viewModel.updatePromptText(partial)
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
@@ -210,13 +191,8 @@ fun GeoMotionStudioScreen(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            startVoiceRecognition()
-        } else {
-            scope.launch {
-                snackbarHostState.showSnackbar("Microphone permission is required for voice commands.")
-            }
-        }
+        if (granted) startVoiceRecognition()
+        else scope.launch { snackbarHostState.showSnackbar("Microphone permission is required for voice commands.") }
     }
 
     Scaffold(
@@ -234,7 +210,7 @@ fun GeoMotionStudioScreen(
                     viewModel.setAspectRatio(next)
                 },
                 onOpenProjects = { showProjectsSheet = true },
-                onExportClick = { viewModel.exportMp4() }
+                onExportClick = { showExportOptions = true }
             )
         },
         bottomBar = {
@@ -275,17 +251,15 @@ fun GeoMotionStudioScreen(
             val isWide = maxWidth >= 700.dp
 
             if (isWide) {
-                // Expanded Tablet / Foldable Side-by-Side Studio Layout
                 Row(modifier = Modifier.fillMaxSize()) {
                     Box(
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .fillMaxHeight(),
+                        modifier = Modifier.weight(1.1f).fillMaxHeight(),
                         contentAlignment = Alignment.Center
                     ) {
                         MapPreviewViewport(
                             project = project,
                             renderer = viewModel.renderer,
+                            tileVersion = tileVersion,
                             currentTimeMs = currentTimeMs,
                             isPlaying = isPlaying,
                             manualCamera = manualCamera,
@@ -297,11 +271,7 @@ fun GeoMotionStudioScreen(
                             onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .weight(0.9f)
-                            .fillMaxHeight()
-                    ) {
+                    Box(modifier = Modifier.weight(0.9f).fillMaxHeight()) {
                         ActiveTabContent(
                             activeTab = activeTab,
                             viewModel = viewModel,
@@ -311,41 +281,34 @@ fun GeoMotionStudioScreen(
                             decisionReport = decisionReport,
                             currentTimeMs = currentTimeMs,
                             audioBusy = audioBusy,
-                            selectedKeyframeId = selectedKeyframeId,
+                            selectedSceneId = selectedSceneId,
                             isGpsTracking = isGpsTracking,
                             gpsStatus = gpsStatus,
                             gpsPoints = gpsPoints,
                             gpsDistanceKm = gpsDistanceKm,
                             onVoiceClick = {
-                                val hasMic = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasMic) startVoiceRecognition()
-                                else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic) startVoiceRecognition() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             },
                             onUploadAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
-                            onOpenPlaceSearch = { showPlaceSearch = true },
+                            onOpenPlaceSearch = { asCountry ->
+                                searchAsCountryHighlight = asCountry
+                                showPlaceSearch = true
+                            },
                             onStartGps = {
-                                val hasLoc = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.ACCESS_FINE_LOCATION
-                                ) == PackageManager.PERMISSION_GRANTED
+                                val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                                 if (hasLoc) viewModel.locationTracker.startTracking()
-                                else locationPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
+                                else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                             }
                         )
                     }
                 }
             } else {
-                // Handheld Mobile Vertical Studio Layout
                 Column(modifier = Modifier.fillMaxSize()) {
                     MapPreviewViewport(
                         project = project,
                         renderer = viewModel.renderer,
+                        tileVersion = tileVersion,
                         currentTimeMs = currentTimeMs,
                         isPlaying = isPlaying,
                         manualCamera = manualCamera,
@@ -357,11 +320,7 @@ fun GeoMotionStudioScreen(
                         onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         ActiveTabContent(
                             activeTab = activeTab,
                             viewModel = viewModel,
@@ -371,31 +330,24 @@ fun GeoMotionStudioScreen(
                             decisionReport = decisionReport,
                             currentTimeMs = currentTimeMs,
                             audioBusy = audioBusy,
-                            selectedKeyframeId = selectedKeyframeId,
+                            selectedSceneId = selectedSceneId,
                             isGpsTracking = isGpsTracking,
                             gpsStatus = gpsStatus,
                             gpsPoints = gpsPoints,
                             gpsDistanceKm = gpsDistanceKm,
                             onVoiceClick = {
-                                val hasMic = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasMic) startVoiceRecognition()
-                                else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic) startVoiceRecognition() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             },
                             onUploadAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
-                            onOpenPlaceSearch = { showPlaceSearch = true },
+                            onOpenPlaceSearch = { asCountry ->
+                                searchAsCountryHighlight = asCountry
+                                showPlaceSearch = true
+                            },
                             onStartGps = {
-                                val hasLoc = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.ACCESS_FINE_LOCATION
-                                ) == PackageManager.PERMISSION_GRANTED
+                                val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                                 if (hasLoc) viewModel.locationTracker.startTracking()
-                                else locationPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
+                                else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                             }
                         )
                     }
@@ -406,10 +358,11 @@ fun GeoMotionStudioScreen(
 
     if (showPlaceSearch) {
         PlaceSearchSheet(
+            asCountryHighlight = searchAsCountryHighlight,
             onDismiss = { showPlaceSearch = false },
-            onSelectPlace = { viewModel.addPlaceKeyframe(it) },
+            onSelectPlace = { viewModel.addPlaceScene(it, asCountryHighlight = searchAsCountryHighlight) },
             onAddCustomCoordinate = { name, lat, lon ->
-                viewModel.addCoordinateKeyframe(name, "Custom Coordinate", lat, lon)
+                viewModel.addCoordinateScene(name, "Custom Coordinate", lat, lon)
             }
         )
     }
@@ -426,8 +379,17 @@ fun GeoMotionStudioScreen(
         )
     }
 
+    if (showExportOptions) {
+        ExportOptionsDialog(
+            project = project,
+            onDismiss = { showExportOptions = false },
+            onStartExport = { fps, res -> viewModel.exportMp4(fps, res) }
+        )
+    }
+
     ExportProgressDialog(
         state = exportState,
+        onCancelExport = { viewModel.cancelExport() },
         onDismiss = { viewModel.dismissExportDialog() }
     )
 }
@@ -467,11 +429,7 @@ private fun StudioTopBar(
                     )
                 }
                 Column(modifier = Modifier.padding(end = 6.dp)) {
-                    Text(
-                        text = "GeoMotion",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Text("GeoMotion", style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = projectTitle,
                         style = MaterialTheme.typography.labelSmall,
@@ -504,10 +462,7 @@ private fun StudioTopBar(
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = aspectRatio.label,
-                            style = MaterialTheme.typography.labelMedium
-                        )
+                        Text(aspectRatio.label, style = MaterialTheme.typography.labelMedium)
                     }
                 }
 
@@ -518,9 +473,7 @@ private fun StudioTopBar(
                         contentColor = StudioObsidian
                     ),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .height(40.dp)
-                        .testTag("export_mp4_button")
+                    modifier = Modifier.height(40.dp).testTag("export_mp4_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,
@@ -545,14 +498,14 @@ private fun ActiveTabContent(
     decisionReport: com.example.model.DecisionReport?,
     currentTimeMs: Long,
     audioBusy: Boolean,
-    selectedKeyframeId: String?,
+    selectedSceneId: String?,
     isGpsTracking: Boolean,
     gpsStatus: com.example.engine.LocationTracker.TrackingStatus,
     gpsPoints: List<com.example.model.GpsPoint>,
     gpsDistanceKm: Double,
     onVoiceClick: () -> Unit,
     onUploadAudio: () -> Unit,
-    onOpenPlaceSearch: () -> Unit,
+    onOpenPlaceSearch: (asCountryHighlight: Boolean) -> Unit,
     onStartGps: () -> Unit
 ) {
     when (activeTab) {
@@ -565,7 +518,7 @@ private fun ActiveTabContent(
             onGenerateClick = { viewModel.generateFromPrompt() },
             onVoiceClick = onVoiceClick,
             onQuickPromptClick = { viewModel.generateFromPrompt(it) },
-            onDurationChangeSec = { viewModel.setDurationSeconds(it) },
+            onScaleDurationSeconds = { viewModel.scaleTotalDurationSeconds(it) },
             onSelectMapStyle = { viewModel.setMapStyle(it) }
         )
         StudioTab.AUDIO_SYNC -> AudioSyncPanel(
@@ -576,20 +529,24 @@ private fun ActiveTabContent(
             onUploadAudioClick = onUploadAudio,
             onSelectBuiltIn = { viewModel.selectBuiltInAudio(it) },
             onToggleBeatSync = { viewModel.toggleBeatSync() },
-            onSnapKeyframesToBeats = { viewModel.snapAllKeyframesToBeatsNow() },
+            onSnapKeyframesToBeats = { viewModel.snapAllScenesToBeatsNow() },
             onMatchDurationToAudio = { viewModel.matchDurationToAudio() },
             onRemoveAudio = { viewModel.removeAudio() }
         )
         StudioTab.TIMELINE -> TimelineEditorPanel(
             project = project,
-            selectedKeyframeId = selectedKeyframeId,
-            onSelectKeyframe = { viewModel.selectKeyframe(it) },
-            onAddPlaceClick = onOpenPlaceSearch,
-            onUpdateKeyframe = { viewModel.updateKeyframe(it) },
-            onDeleteKeyframe = { viewModel.deleteKeyframe(it) },
-            onMoveKeyframe = { idx, delta -> viewModel.moveKeyframe(idx, delta) },
-            onSelectMapStyle = { viewModel.setMapStyle(it) },
+            selectedSceneId = selectedSceneId,
+            onSelectScene = { viewModel.selectScene(it) },
+            onAddPlaceSceneClick = { asCountry -> onOpenPlaceSearch(asCountry) },
+            onAddBlankPauseClick = { viewModel.addBlankPauseScene() },
+            onAddTitleCardClick = { viewModel.addTitleCardScene() },
+            onUpdateScene = { viewModel.updateScene(it) },
+            onSetSceneMinSec = { id, m, s -> viewModel.setSceneDurationMinSec(id, m, s) },
+            onDuplicateScene = { viewModel.duplicateScene(it) },
+            onDeleteScene = { viewModel.deleteScene(it) },
+            onMoveScene = { idx, delta -> viewModel.moveScene(idx, delta) },
             onSelectRouteStyle = { viewModel.setRouteStyle(it) },
+            onToggleRealTiles = { viewModel.toggleRealMapTiles() },
             onToggleGrid = { viewModel.toggleGrid() },
             onToggleCompass = { viewModel.toggleCompass() },
             onToggleHud = { viewModel.toggleHud() },

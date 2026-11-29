@@ -29,6 +29,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.DecisionReport
 import com.example.model.MapStyle
 import com.example.model.VideoProject
+import com.example.model.formatDurationHms
 import com.example.ui.theme.BeatCoral
 import com.example.ui.theme.GpsEmerald
 import com.example.ui.theme.RouteAmber
@@ -69,16 +72,15 @@ fun AiBrainPanel(
     onGenerateClick: () -> Unit,
     onVoiceClick: () -> Unit,
     onQuickPromptClick: (String) -> Unit,
-    onDurationChangeSec: (Int) -> Unit,
+    onScaleDurationSeconds: (Int) -> Unit,
     onSelectMapStyle: (MapStyle) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val quickIdeas = listOf(
-        "ঢাকা থেকে কক্সবাজার ২০ সেকেন্ড বিট সিঙ্ক",
-        "Dhaka to Dubai to London 24s cinematic",
-        "সাজেক ভ্যালি ও বান্দরবান ড্রোন রুট",
-        "Tokyo to Paris to New York neon beat 18s",
-        "ঢাকা থেকে মক্কা ও মদিনা স্যাটেলাইট ১৫ সেকেন্ড"
+        "প্রথমে বাংলাদেশ ৫ মিনিট ২ সেকেন্ড তারপর ২ সেকেন্ড কিছু দেখাবে না তারপর ঢাকা থেকে দুবাই স্যাটেলাইট ১০ সেকেন্ড",
+        "ঢাকা থেকে কক্সবাজার ২০ সেকেন্ড স্যাটেলাইট বিট সিঙ্ক",
+        "Bangladesh then 2s blank then Tokyo to London 30s",
+        "সাজেক ভ্যালি অরবিট ১৫ সেকেন্ড তারপর সেন্ট মার্টিন ১০ সেকেন্ড"
     )
 
     Column(
@@ -88,7 +90,6 @@ fun AiBrainPanel(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header Badge
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -106,7 +107,6 @@ fun AiBrainPanel(
             )
         }
 
-        // Prompt Input + Voice Mic + Auto Create
         Card(
             colors = CardDefaults.cardColors(containerColor = StudioSurface),
             border = BorderStroke(1.dp, StrokeSubtle),
@@ -117,7 +117,7 @@ fun AiBrainPanel(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "বাংলা বা ইংরেজিতে লিখুন বা ভয়েস দিন (বানান ভুল হলেও নিজেই ঠিক করে নেবে):",
+                    text = "ধাপে ধাপে যা দেখাতে চান লিখুন বা ভয়েস দিন (১ সেকেন্ড থেকে ১ ঘন্টা পর্যন্ত):",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -127,11 +127,11 @@ fun AiBrainPanel(
                     onValueChange = onPromptChange,
                     placeholder = {
                         Text(
-                            "যেমন: dhka থেকে কক্সবজার ২০ সেকেন্ড বিট সিঙ্ক...",
+                            "যেমন: প্রথমে বাংলাদেশ ৫ মিনিট ২ সেকেন্ড তারপর ২ সেকেন্ড কিছু দেখাবে না তারপর দুবাই...",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },
-                    maxLines = 3,
+                    maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = TelemetryCyan,
                         unfocusedBorderColor = StrokeSubtle,
@@ -179,20 +179,16 @@ fun AiBrainPanel(
                     ) {
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = "Auto generate map animation",
+                            contentDescription = "Auto generate sequential scenes",
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Auto Create Video",
-                            style = MaterialTheme.typography.titleSmall
-                        )
+                        Text("Auto Create Sequence", style = MaterialTheme.typography.titleSmall)
                     }
                 }
             }
         }
 
-        // Decision Report / Typo Self-Correction Feedback
         if (decisionReport != null) {
             Surface(
                 color = Color(0xFF0E2229),
@@ -229,11 +225,9 @@ fun AiBrainPanel(
             }
         }
 
-        // Quick 1-Tap Prompt Chips
         Text(
-            text = "এক ক্লিকে রেডি আইডিয়া (Quick Prompts)",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface
+            text = "এক ক্লিকে সিকোয়েন্স আইডিয়া (Quick Prompts)",
+            style = MaterialTheme.typography.titleSmall
         )
         Row(
             modifier = Modifier
@@ -255,13 +249,13 @@ fun AiBrainPanel(
             }
         }
 
-        // Custom Video Duration Control
+        // Total Video Duration Scale (Up to 1 Hour = 3600s)
         Card(
             colors = CardDefaults.cardColors(containerColor = StudioSurface),
             border = BorderStroke(1.dp, StrokeSubtle),
             shape = RoundedCornerShape(14.dp)
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -276,20 +270,21 @@ fun AiBrainPanel(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Custom Video Duration (ইচ্ছামত সময়)",
+                            text = "Total Duration (১ সেকেন্ড – ১ ঘন্টা)",
                             style = MaterialTheme.typography.titleSmall
                         )
                     }
                     Text(
-                        text = "${project.totalDurationMs / 1000} sec",
+                        text = formatDurationHms(project.totalDurationMs),
                         style = MaterialTheme.typography.labelMedium,
                         color = TelemetryCyan
                     )
                 }
+
                 Slider(
-                    value = (project.totalDurationMs / 1000f).coerceIn(5f, 120f),
-                    onValueChange = { onDurationChangeSec(it.toInt()) },
-                    valueRange = 5f..120f,
+                    value = (project.totalDurationMs / 1000f).coerceIn(1f, 3600f),
+                    onValueChange = { onScaleDurationSeconds(it.toInt()) },
+                    valueRange = 1f..3600f,
                     colors = SliderDefaults.colors(
                         thumbColor = RouteAmber,
                         activeTrackColor = RouteAmber,
@@ -297,12 +292,39 @@ fun AiBrainPanel(
                     ),
                     modifier = Modifier.testTag("duration_slider")
                 )
+
+                val quickDurs = listOf(
+                    15 to "15s",
+                    60 to "1m",
+                    302 to "5m 2s",
+                    900 to "15m",
+                    1800 to "30m",
+                    3600 to "1 Hr"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quickDurs.forEach { (sec, label) ->
+                        val active = kotlin.math.abs((project.totalDurationMs / 1000L) - sec) <= 1L
+                        FilterChip(
+                            selected = active,
+                            onClick = { onScaleDurationSeconds(sec) },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RouteAmber,
+                                selectedLabelColor = StudioObsidian
+                            )
+                        )
+                    }
+                }
             }
         }
 
-        // Map Style Quick Picker
         Text(
-            text = "Map Visual Theme (ম্যাপ স্টাইল)",
+            text = "Real Map Layer (রিয়েল স্যাটেলাইট / স্ট্রিট ম্যাপ)",
             style = MaterialTheme.typography.titleSmall
         )
         Row(

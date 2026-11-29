@@ -6,19 +6,16 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import com.example.model.AnimationScene
 import com.example.model.GpsPoint
-import com.example.model.MapKeyframe
 import com.example.model.MarkerStyle
+import com.example.model.SceneType
 import com.example.model.TransitionStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
-/**
- * Real-time Android LocationManager GPS & Network tracker.
- * Captures live latitude, longitude, speed, and bearing into a route trail.
- */
 class LocationTracker(private val context: Context) {
 
     sealed interface TrackingStatus {
@@ -57,8 +54,7 @@ class LocationTracker(private val context: Context) {
 
             if (current.isNotEmpty()) {
                 val prev = current.last()
-                val delta = InAppDecisionEngine.haversineKm(prev.lat, prev.lon, newPoint.lat, newPoint.lon)
-                _totalDistanceKm.value += delta
+                _totalDistanceKm.value += InAppDecisionEngine.haversineKm(prev.lat, prev.lon, newPoint.lat, newPoint.lon)
             }
 
             _status.value = TrackingStatus.Locked(
@@ -72,7 +68,7 @@ class LocationTracker(private val context: Context) {
 
         override fun onProviderDisabled(provider: String) {
             if (_points.value.isEmpty()) {
-                _status.value = TrackingStatus.Error("Location provider ($provider) is disabled. Enable GPS in device settings.")
+                _status.value = TrackingStatus.Error("Location provider ($provider) is disabled.")
             }
         }
     }
@@ -88,12 +84,11 @@ class LocationTracker(private val context: Context) {
             val netEnabled = locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
 
             if (!gpsEnabled && !netEnabled) {
-                _status.value = TrackingStatus.Error("Device GPS is turned off. Please enable Location services.")
+                _status.value = TrackingStatus.Error("Device GPS is turned off. Enable Location services.")
                 _isTracking.value = false
                 return
             }
 
-            // Seed with last known location immediately if available
             val lastKnown = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
                 .mapNotNull { runCatching { locationManager.getLastKnownLocation(it) }.getOrNull() }
                 .maxByOrNull { it.time }
@@ -103,20 +98,10 @@ class LocationTracker(private val context: Context) {
             }
 
             if (gpsEnabled) {
-                locationManager.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    1500L,
-                    2f,
-                    listener
-                )
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 2f, listener)
             }
             if (netEnabled) {
-                locationManager.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER,
-                    2500L,
-                    5f,
-                    listener
-                )
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 5f, listener)
             }
         } catch (se: SecurityException) {
             _isTracking.value = false
@@ -128,10 +113,7 @@ class LocationTracker(private val context: Context) {
     }
 
     fun stopTracking() {
-        try {
-            locationManager.removeUpdates(listener)
-        } catch (_: Exception) {
-        }
+        runCatching { locationManager.removeUpdates(listener) }
         _isTracking.value = false
         if (_points.value.isEmpty()) {
             _status.value = TrackingStatus.Idle
@@ -146,14 +128,10 @@ class LocationTracker(private val context: Context) {
         }
     }
 
-    fun convertTrackToKeyframes(
-        totalDurationMs: Long,
-        accentHex: Int
-    ): List<MapKeyframe> {
+    fun convertTrackToScenes(accentHex: Int): List<AnimationScene> {
         val pts = _points.value
         if (pts.isEmpty()) return emptyList()
 
-        // Downsample smoothly to at most 8 keyframes while keeping start & end
         val sampled = if (pts.size <= 6) {
             pts
         } else {
@@ -163,22 +141,22 @@ class LocationTracker(private val context: Context) {
 
         val count = sampled.size
         return sampled.mapIndexed { idx, pt ->
-            val t = if (count == 1) 0L else ((idx.toFloat() / (count - 1)) * (totalDurationMs * 0.84f)).toLong()
             val label = when (idx) {
                 0 -> "Start Point"
                 count - 1 -> "Finish Point"
                 else -> "Waypoint $idx"
             }
-            MapKeyframe(
+            AnimationScene(
                 id = UUID.randomUUID().toString(),
+                sceneType = if (idx == 0) SceneType.FLY_TO_PLACE else SceneType.ROUTE_JOURNEY,
                 placeName = label,
                 subtitle = "${"%.4f".format(pt.lat)}°, ${"%.4f".format(pt.lon)}°",
                 lat = pt.lat,
                 lon = pt.lon,
                 zoom = 15.5f,
                 bearing = pt.bearing,
-                timeMs = t,
-                holdMs = 700L,
+                durationMs = 3_500L,
+                transitionMs = 1_500L,
                 transition = TransitionStyle.SMOOTH_GLIDE,
                 markerStyle = if (idx == count - 1) MarkerStyle.TARGET_RETICLE else MarkerStyle.RADAR_RING,
                 accentColorHex = accentHex

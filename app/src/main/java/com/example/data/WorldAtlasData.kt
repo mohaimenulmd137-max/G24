@@ -1,9 +1,8 @@
 package com.example.data
 
 /**
- * Self-contained vector world coastlines, major landmasses, and iconic rivers.
- * Coordinates are (longitude, latitude) pairs in WGS84 degrees.
- * Zero external API or internet dependency.
+ * Vector world coastlines, rivers, AND highlightable country boundary polygons
+ * for offline fallback + GeoLayers-style Country Highlight illumination over real map tiles.
  */
 object WorldAtlasData {
 
@@ -17,9 +16,59 @@ object WorldAtlasData {
         val points: FloatArray
     )
 
+    val countryHighlights: Map<String, FloatArray> by lazy {
+        mapOf(
+            "Bangladesh" to floatArrayOf(
+                88.05f, 26.63f, 88.90f, 26.35f, 89.80f, 26.00f, 90.60f, 25.18f,
+                92.15f, 25.15f, 92.45f, 24.45f, 92.30f, 23.20f, 92.60f, 21.85f,
+                92.32f, 20.85f, 91.95f, 21.45f, 91.55f, 22.35f, 90.70f, 22.30f,
+                89.85f, 21.90f, 89.05f, 21.70f, 88.90f, 22.80f, 88.65f, 24.10f,
+                88.15f, 24.65f, 88.45f, 25.55f
+            ),
+            "India" to floatArrayOf(
+                68.2f, 23.7f, 70.5f, 27.0f, 74.5f, 32.5f, 77.5f, 35.4f, 80.2f, 31.0f,
+                88.0f, 27.5f, 96.5f, 28.5f, 94.5f, 24.5f, 92.5f, 22.0f, 89.0f, 21.7f,
+                84.5f, 19.0f, 80.3f, 13.0f, 77.5f, 8.1f, 74.5f, 15.0f, 72.8f, 19.0f,
+                69.0f, 22.5f
+            ),
+            "Saudi Arabia" to floatArrayOf(
+                34.9f, 29.3f, 39.0f, 31.8f, 44.5f, 29.2f, 50.0f, 28.5f, 51.5f, 24.2f,
+                55.5f, 22.5f, 52.0f, 18.8f, 43.3f, 16.5f, 41.0f, 18.5f, 39.0f, 21.5f,
+                36.0f, 26.5f
+            ),
+            "United Kingdom" to floatArrayOf(
+                -5.5f, 50.1f, -1.5f, 50.8f, 1.7f, 52.5f, -1.0f, 54.5f, -2.0f, 57.6f,
+                -5.5f, 58.4f, -6.2f, 56.0f, -3.5f, 54.0f, -5.0f, 51.6f
+            ),
+            "France" to floatArrayOf(
+                -4.5f, 48.4f, 2.0f, 51.0f, 7.8f, 49.0f, 7.2f, 44.0f, 3.0f, 42.5f,
+                -1.8f, 43.4f, -1.2f, 46.5f
+            ),
+            "Japan" to floatArrayOf(
+                130.5f, 31.5f, 132.0f, 33.5f, 135.5f, 34.5f, 139.8f, 35.5f, 141.5f, 39.0f,
+                145.0f, 43.5f, 141.5f, 45.0f, 139.5f, 41.0f, 136.5f, 37.0f, 132.5f, 34.5f
+            ),
+            "Turkey" to floatArrayOf(
+                26.5f, 40.5f, 36.0f, 41.5f, 44.5f, 39.8f, 44.0f, 37.2f, 36.2f, 36.2f,
+                29.0f, 36.6f, 27.0f, 38.5f
+            ),
+            "Egypt" to floatArrayOf(
+                25.0f, 31.5f, 34.2f, 31.2f, 35.5f, 27.5f, 36.8f, 22.0f, 25.0f, 22.0f
+            ),
+            "United States" to floatArrayOf(
+                -124.5f, 48.4f, -95.0f, 49.0f, -83.0f, 46.0f, -67.0f, 45.0f, -70.0f, 41.8f,
+                -75.5f, 36.0f, -80.5f, 25.2f, -83.0f, 29.5f, -97.2f, 26.0f, -106.5f, 31.8f,
+                -117.1f, 32.5f, -122.5f, 37.8f, -124.5f, 42.0f
+            ),
+            "Australia" to floatArrayOf(
+                114.0f, -22.0f, 122.0f, -17.0f, 130.5f, -12.0f, 136.5f, -12.5f, 142.5f, -10.8f,
+                153.5f, -27.5f, 150.0f, -37.5f, 138.0f, -35.5f, 124.0f, -33.5f, 115.0f, -34.2f
+            )
+        )
+    }
+
     val landPolygons: List<LandPolygon> by lazy {
         listOf(
-            // North America
             LandPolygon(
                 "North America",
                 floatArrayOf(
@@ -32,7 +81,6 @@ object WorldAtlasData {
                     -130f, 54f, -138f, 59f, -150f, 60f, -162f, 55f, -166f, 60f
                 )
             ),
-            // Greenland
             LandPolygon(
                 "Greenland",
                 floatArrayOf(
@@ -40,12 +88,6 @@ object WorldAtlasData {
                     -55f, 82f, -68f, 77f, -56f, 71f, -52f, 65f
                 )
             ),
-            // Cuba & Caribbean
-            LandPolygon(
-                "Cuba",
-                floatArrayOf(-84.5f, 22f, -80f, 23f, -74.5f, 20.5f, -77f, 19.8f, -82f, 21.5f)
-            ),
-            // South America
             LandPolygon(
                 "South America",
                 floatArrayOf(
@@ -55,7 +97,6 @@ object WorldAtlasData {
                     -73f, -38f, -71f, -30f, -70f, -18f, -77f, -12f, -81f, -5f, -79f, 2f
                 )
             ),
-            // Great Britain & Ireland
             LandPolygon(
                 "United Kingdom",
                 floatArrayOf(
@@ -63,11 +104,6 @@ object WorldAtlasData {
                     -5.5f, 58.4f, -6.2f, 56.0f, -3.5f, 54.0f, -5.0f, 51.6f
                 )
             ),
-            LandPolygon(
-                "Ireland",
-                floatArrayOf(-10.2f, 51.6f, -6.2f, 52.2f, -5.8f, 54.8f, -8.5f, 55.2f, -10.0f, 53.5f)
-            ),
-            // Continental Europe & Iberia & Italy & Balkans
             LandPolygon(
                 "Europe",
                 floatArrayOf(
@@ -80,7 +116,6 @@ object WorldAtlasData {
                     4.0f, 43.2f, 3.0f, 42.0f, -0.5f, 38.0f, -5.5f, 36.0f
                 )
             ),
-            // Scandinavia
             LandPolygon(
                 "Scandinavia",
                 floatArrayOf(
@@ -88,12 +123,6 @@ object WorldAtlasData {
                     28.0f, 70.5f, 20.0f, 70.0f, 12.0f, 66.0f, 6.0f, 62.5f
                 )
             ),
-            // Iceland
-            LandPolygon(
-                "Iceland",
-                floatArrayOf(-24.0f, 64.0f, -14.0f, 64.5f, -15.0f, 66.4f, -23.0f, 66.2f)
-            ),
-            // Africa
             LandPolygon(
                 "Africa",
                 floatArrayOf(
@@ -105,12 +134,10 @@ object WorldAtlasData {
                     3.0f, 6.4f, -4.0f, 5.2f, -11.0f, 6.5f, -16.0f, 11.5f
                 )
             ),
-            // Madagascar
             LandPolygon(
                 "Madagascar",
                 floatArrayOf(44.0f, -25.0f, 47.5f, -25.0f, 50.2f, -15.5f, 49.2f, -12.0f, 44.5f, -17.5f)
             ),
-            // Asia, Middle East, India, Bangladesh, Indochina, East Asia, Siberia
             LandPolygon(
                 "Asia",
                 floatArrayOf(
@@ -128,12 +155,10 @@ object WorldAtlasData {
                     27.0f, 36.5f
                 )
             ),
-            // Sri Lanka
             LandPolygon(
                 "Sri Lanka",
                 floatArrayOf(79.8f, 9.7f, 81.8f, 7.8f, 81.2f, 6.1f, 79.7f, 7.2f)
             ),
-            // Japan
             LandPolygon(
                 "Japan",
                 floatArrayOf(
@@ -141,32 +166,6 @@ object WorldAtlasData {
                     145.0f, 43.5f, 141.5f, 45.0f, 139.5f, 41.0f, 136.5f, 37.0f, 132.5f, 34.5f
                 )
             ),
-            // Taiwan
-            LandPolygon(
-                "Taiwan",
-                floatArrayOf(120.2f, 22.0f, 121.5f, 22.8f, 121.9f, 25.1f, 120.5f, 24.5f)
-            ),
-            // Philippines
-            LandPolygon(
-                "Philippines",
-                floatArrayOf(
-                    120.0f, 14.5f, 122.2f, 18.2f, 124.0f, 13.0f, 126.2f, 7.0f, 122.0f, 6.8f,
-                    121.0f, 12.0f
-                )
-            ),
-            // Indonesia (Sumatra, Java, Borneo, Sulawesi)
-            LandPolygon(
-                "Sumatra & Java",
-                floatArrayOf(
-                    95.3f, 5.5f, 99.5f, 3.0f, 105.8f, -5.8f, 114.4f, -8.5f, 114.0f, -7.0f,
-                    106.0f, -6.0f, 102.0f, -1.0f, 97.5f, 3.5f
-                )
-            ),
-            LandPolygon(
-                "Borneo",
-                floatArrayOf(109.0f, -3.0f, 116.5f, -3.5f, 118.8f, 5.0f, 115.0f, 6.8f, 110.0f, 1.5f)
-            ),
-            // Australia
             LandPolygon(
                 "Australia",
                 floatArrayOf(
@@ -176,58 +175,16 @@ object WorldAtlasData {
                     113.5f, -26.0f
                 )
             ),
-            // New Zealand
             LandPolygon(
                 "New Zealand",
                 floatArrayOf(166.5f, -46.2f, 173.5f, -41.5f, 178.5f, -37.5f, 174.5f, -34.5f, 172.0f, -41.0f, 167.0f, -45.0f)
-            ),
-            // Antarctica ribbon
-            LandPolygon(
-                "Antarctica",
-                floatArrayOf(
-                    -180f, -78f, -120f, -74f, -60f, -64f, -30f, -76f, 30f, -70f,
-                    90f, -67f, 150f, -71f, 180f, -78f, 180f, -85f, -180f, -85f
-                )
             )
         )
     }
 
-    // Highlight border detail for Bangladesh & South Asia delta
     val regionalBorders: List<RiverLine> by lazy {
         listOf(
-            // Bangladesh approximate national boundary highlight
-            RiverLine(
-                "Bangladesh Border",
-                floatArrayOf(
-                    88.05f, 26.63f, 88.90f, 26.35f, 89.80f, 26.00f, 90.60f, 25.18f,
-                    92.15f, 25.15f, 92.45f, 24.45f, 92.30f, 23.20f, 92.60f, 21.85f,
-                    92.32f, 20.85f, 91.95f, 21.45f, 91.55f, 22.35f, 90.70f, 22.30f,
-                    89.85f, 21.90f, 89.05f, 21.70f, 88.90f, 22.80f, 88.65f, 24.10f,
-                    88.15f, 24.65f, 88.45f, 25.55f, 88.05f, 26.63f
-                )
-            ),
-            // Padma-Jamuna-Meghna River System
-            RiverLine(
-                "Padma & Jamuna",
-                floatArrayOf(
-                    89.70f, 26.05f, 89.75f, 24.90f, 89.78f, 23.85f, 90.40f, 23.45f, 90.75f, 22.75f
-                )
-            ),
-            // Nile River
-            RiverLine(
-                "Nile",
-                floatArrayOf(32.5f, 15.6f, 32.8f, 21.0f, 31.2f, 27.0f, 31.2f, 30.1f, 30.9f, 31.5f)
-            ),
-            // Amazon River
-            RiverLine(
-                "Amazon",
-                floatArrayOf(-73.2f, -3.7f, -66.0f, -3.1f, -60.0f, -3.1f, -54.5f, -2.2f, -49.5f, -0.5f)
-            ),
-            // US-Canada Border
-            RiverLine(
-                "US-Canada",
-                floatArrayOf(-123.0f, 49.0f, -95.0f, 49.0f, -84.0f, 46.5f, -75.0f, 45.0f, -67.0f, 45.0f)
-            )
+            RiverLine("Bangladesh", countryHighlights["Bangladesh"]!!)
         )
     }
 }

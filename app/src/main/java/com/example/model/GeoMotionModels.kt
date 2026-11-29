@@ -15,71 +15,80 @@ enum class MapStyle(
     val labelTextHex: Int,
     val accentHex: Int
 ) {
+    SATELLITE_HYBRID(
+        displayName = "Real Satellite",
+        bengaliName = "রিয়েল স্যাটেলাইট",
+        oceanTopHex = 0xFF041322.toInt(),
+        oceanBottomHex = 0xFF08253F.toInt(),
+        landFillHex = 0xFF173328.toInt(),
+        landStrokeHex = 0xFF34D399.toInt(),
+        gridHex = 0x1AFFFFFF,
+        routeHex = 0xFFFFB300.toInt(),
+        labelBgHex = 0xD909131F.toInt(),
+        labelTextHex = 0xFFFFFFFF.toInt(),
+        accentHex = 0xFF00E5FF.toInt()
+    ),
     TACTICAL_DARK(
-        displayName = "Tactical Dark",
-        bengaliName = "ডার্ক ট্যাকটিক্যাল",
+        displayName = "Dark GeoLayers",
+        bengaliName = "ডার্ক জিও-লেয়ার",
         oceanTopHex = 0xFF070C16.toInt(),
         oceanBottomHex = 0xFF0C1728.toInt(),
         landFillHex = 0xFF182235.toInt(),
         landStrokeHex = 0xFF00E5FF.toInt(),
-        gridHex = 0x2238BDF8,
+        gridHex = 0x2038BDF8,
         routeHex = 0xFFFFB300.toInt(),
         labelBgHex = 0xD90E1726.toInt(),
         labelTextHex = 0xFFF1F5F9.toInt(),
         accentHex = 0xFF00E5FF.toInt()
     ),
-    SATELLITE_TOPO(
-        displayName = "Satellite Topo",
-        bengaliName = "স্যাটেলাইট টপো",
-        oceanTopHex = 0xFF061B2E.toInt(),
-        oceanBottomHex = 0xFF0B2F4A.toInt(),
-        landFillHex = 0xFF1A3A2E.toInt(),
-        landStrokeHex = 0xFF4ADE80.toInt(),
+    REAL_STREET_OSM(
+        displayName = "Real Street Map",
+        bengaliName = "রিয়েল স্ট্রিট ম্যাপ",
+        oceanTopHex = 0xFF1F4E78.toInt(),
+        oceanBottomHex = 0xFF2B6CB0.toInt(),
+        landFillHex = 0xFFE8E4D8.toInt(),
+        landStrokeHex = 0xFF475569.toInt(),
+        gridHex = 0x18000000,
+        routeHex = 0xFFE11D48.toInt(),
+        labelBgHex = 0xE60F172A.toInt(),
+        labelTextHex = 0xFFF8FAFC.toInt(),
+        accentHex = 0xFFFFB300.toInt()
+    ),
+    TERRAIN_TOPO(
+        displayName = "Terrain Topo",
+        bengaliName = "টপোগ্রাফিক ম্যাপ",
+        oceanTopHex = 0xFF0B253A.toInt(),
+        oceanBottomHex = 0xFF133B5C.toInt(),
+        landFillHex = 0xFF2B4A3A.toInt(),
+        landStrokeHex = 0xFF86EFAC.toInt(),
         gridHex = 0x2086EFAC,
         routeHex = 0xFFFACC15.toInt(),
-        labelBgHex = 0xD90A1F18.toInt(),
+        labelBgHex = 0xD90A1922.toInt(),
         labelTextHex = 0xFFECFDF5.toInt(),
-        accentHex = 0xFF34D399.toInt()
+        accentHex = 0xFF4ADE80.toInt()
     ),
-    BLUEPRINT_PRO(
-        displayName = "Blueprint Pro",
-        bengaliName = "ব্লুপ্রিন্ট প্রো",
-        oceanTopHex = 0xFF0A2463.toInt(),
-        oceanBottomHex = 0xFF11358A.toInt(),
-        landFillHex = 0xFF1D4ED8.toInt(),
-        landStrokeHex = 0xFF93C5FD.toInt(),
-        gridHex = 0x33FFFFFF,
-        routeHex = 0xFF38BDF8.toInt(),
-        labelBgHex = 0xD90B1E4E.toInt(),
-        labelTextHex = 0xFFFFFFFF.toInt(),
-        accentHex = 0xFF60A5FA.toInt()
-    ),
-    VINTAGE_ATLAS(
-        displayName = "Vintage Atlas",
-        bengaliName = "ভিন্টেজ অ্যাটলাস",
+    VOYAGER_CLEAN(
+        displayName = "Editorial Atlas",
+        bengaliName = "এডিটোরিয়াল অ্যাটলাস",
         oceanTopHex = 0xFF283B42.toInt(),
         oceanBottomHex = 0xFF1D2D33.toInt(),
         landFillHex = 0xFFD9C5A0.toInt(),
         landStrokeHex = 0xFF6B4F35.toInt(),
-        gridHex = 0x26E2D1B3,
+        gridHex = 0x20000000,
         routeHex = 0xFFD9483B.toInt(),
-        labelBgHex = 0xE62A1F16.toInt(),
-        labelTextHex = 0xFFFDF6E3.toInt(),
+        labelBgHex = 0xE61E293B.toInt(),
+        labelTextHex = 0xFFFFFFFF.toInt(),
         accentHex = 0xFFE07A5F.toInt()
-    ),
-    NEON_CYBER(
-        displayName = "Neon Cyber",
-        bengaliName = "নিওন সাইবার",
-        oceanTopHex = 0xFF05020A.toInt(),
-        oceanBottomHex = 0xFF120624.toInt(),
-        landFillHex = 0xFF1B0B33.toInt(),
-        landStrokeHex = 0xFFE879F9.toInt(),
-        gridHex = 0x26C084FC,
-        routeHex = 0xFF22D3EE.toInt(),
-        labelBgHex = 0xD9150529.toInt(),
-        labelTextHex = 0xFFFAE8FF.toInt(),
-        accentHex = 0xFFF472B6.toInt()
     )
+}
+
+enum class SceneType(val displayName: String, val bengaliName: String) {
+    FLY_TO_PLACE("Fly & Zoom", "ফ্লাই ও জুম"),
+    COUNTRY_HIGHLIGHT("Highlight Country", "দেশ হাইলাইট"),
+    ROUTE_JOURNEY("Route Arc", "রুট অ্যানিমেশন"),
+    ORBIT_360("360° Orbit", "৩৬০° অরবিট"),
+    TEXT_TITLE_CARD("Title Card", "টাইটেল কার্ড"),
+    BLANK_PAUSE("Blank / Nothing", "কিছু দেখাবে না")
 }
 
 enum class AspectRatioPreset(
@@ -91,6 +100,12 @@ enum class AspectRatioPreset(
     LANDSCAPE_16_9("16:9", 1280, 720, 16f / 9f),
     VERTICAL_9_16("9:16", 720, 1280, 9f / 16f),
     SQUARE_1_1("1:1", 720, 720, 1f)
+}
+
+enum class ExportResolution(val label: String, val scaleFactor: Float) {
+    FAST_540P("540p Fast (1hr Ready)", 0.75f),
+    HD_720P("720p HD (Balanced)", 1.0f),
+    FHD_1080P("1080p Full HD", 1.5f)
 }
 
 enum class TransitionStyle(val displayName: String) {
@@ -114,18 +129,21 @@ enum class RouteStyle(val displayName: String) {
     NONE("No Route")
 }
 
-data class MapKeyframe(
+data class AnimationScene(
     val id: String = UUID.randomUUID().toString(),
+    val sceneType: SceneType = SceneType.FLY_TO_PLACE,
     val placeName: String,
     val subtitle: String = "",
     val lat: Double,
     val lon: Double,
     val zoom: Float = 9f,
     val bearing: Float = 0f,
-    val timeMs: Long = 0L,
-    val holdMs: Long = 1200L,
+    val durationMs: Long = 4_000L, // 1_000L (1s) up to 3_600_000L (60 min)
+    val transitionMs: Long = 1_500L,
     val transition: TransitionStyle = TransitionStyle.CINEMATIC_ARC,
     val markerStyle: MarkerStyle = MarkerStyle.PULSE_PIN,
+    val mapStyleOverride: MapStyle? = null,
+    val highlightCountry: String? = null,
     val accentColorHex: Int = 0xFF00E5FF.toInt()
 )
 
@@ -160,20 +178,32 @@ data class DecisionReport(
 data class VideoProject(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "New GeoMotion Video",
-    val totalDurationMs: Long = 16_000L,
-    val mapStyle: MapStyle = MapStyle.TACTICAL_DARK,
+    val mapStyle: MapStyle = MapStyle.SATELLITE_HYBRID,
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.LANDSCAPE_16_9,
     val routeStyle: RouteStyle = RouteStyle.GREAT_CIRCLE_ARC,
-    val showGrid: Boolean = true,
+    val showGrid: Boolean = false,
     val showCompass: Boolean = true,
     val showCoordinatesHud: Boolean = true,
     val showBeatPulse: Boolean = true,
     val beatSyncEnabled: Boolean = true,
-    val keyframes: List<MapKeyframe> = emptyList(),
+    val useRealMapTiles: Boolean = true,
+    val scenes: List<AnimationScene> = emptyList(),
     val audioTrack: AudioTrackInfo? = null,
     val gpsTrack: List<GpsPoint> = emptyList(),
     val lastModifiedMs: Long = System.currentTimeMillis()
-)
+) {
+    val totalDurationMs: Long
+        get() = scenes.sumOf { it.durationMs }.coerceIn(1_000L, 3_600_000L)
+
+    fun sceneStartTimeMs(index: Int): Long {
+        if (index <= 0) return 0L
+        var sum = 0L
+        for (i in 0 until minOf(index, scenes.size)) {
+            sum += scenes[i].durationMs
+        }
+        return sum
+    }
+}
 
 sealed interface ExportUiState {
     data object Idle : ExportUiState
@@ -185,4 +215,16 @@ sealed interface ExportUiState {
         val durationMs: Long
     ) : ExportUiState
     data class Error(val message: String) : ExportUiState
+}
+
+fun formatDurationHms(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hrs > 0) {
+        "%d:%02d:%02d".format(hrs, mins, secs)
+    } else {
+        "%02d:%02d".format(mins, secs)
+    }
 }

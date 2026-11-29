@@ -158,9 +158,18 @@ object WorldPlaces {
         PlaceEntry("Auckland", "অকল্যান্ড", "New Zealand", -36.8485, 174.7633, 12.5f, "Coastal", listOf("new zealand", "নিউজিল্যান্ড")),
         PlaceEntry("Queenstown", "কুইন্সটাউন", "New Zealand", -45.0312, 168.6626, 14f, "Mountains", listOf("queenstown")),
 
-        // === CONTINENT / REGION CENTERS ===
-        PlaceEntry("Bangladesh", "বাংলাদেশ", "South Asia", 23.6850, 90.3563, 7.2f, "Country", listOf("bd", "bangla", "বাংলাদেশ")),
-        PlaceEntry("World View", "বিশ্ব মানচিত্র", "Earth", 20.0, 15.0, 1.4f, "Globe", listOf("earth", "world", "globe", "পৃথিবী"))
+        // === CONTINENT / COUNTRY CENTERS (For Country Highlight Scenes) ===
+        PlaceEntry("Bangladesh", "বাংলাদেশ", "South Asia", 23.6850, 90.3563, 6.8f, "Country", listOf("bd", "bangla", "বাংলাদেশ")),
+        PlaceEntry("India", "ভারত", "South Asia", 22.5, 79.0, 4.5f, "Country", listOf("india", "bharat", "ভারত")),
+        PlaceEntry("Saudi Arabia", "সৌদি আরব", "Middle East", 23.8859, 45.0792, 5.2f, "Country", listOf("saudi", "ksa", "সৌদি আরব")),
+        PlaceEntry("United Kingdom", "যুক্তরাজ্য", "Europe", 54.5, -2.5, 5.6f, "Country", listOf("britain", "england", "uk", "যুক্তরাজ্য")),
+        PlaceEntry("France", "ফ্রান্স", "Europe", 46.2276, 2.2137, 5.6f, "Country", listOf("france", "ফ্রান্স")),
+        PlaceEntry("Japan", "জাপান", "East Asia", 36.2048, 138.2529, 5.3f, "Country", listOf("japan", "জাপান")),
+        PlaceEntry("Turkey", "তুরস্ক", "Eurasia", 38.9637, 35.2433, 5.6f, "Country", listOf("turkey", "turkiye", "তুরস্ক")),
+        PlaceEntry("Egypt", "মিশর", "Africa", 26.8206, 30.8025, 5.6f, "Country", listOf("egypt", "মিশর")),
+        PlaceEntry("United States", "যুক্তরাষ্ট্র", "North America", 39.8, -98.5, 3.8f, "Country", listOf("usa", "america", "যুক্তরাষ্ট্র", "আমেরিকা")),
+        PlaceEntry("Australia", "অস্ট্রেলিয়া", "Oceania", -25.2744, 133.7751, 4.2f, "Country", listOf("australia", "অস্ট্রেলিয়া")),
+        PlaceEntry("World View", "বিশ্ব মানচিত্র", "Earth", 20.0, 15.0, 1.8f, "Globe", listOf("earth", "world", "globe", "পৃথিবী"))
     )
 
     fun searchPlaces(query: String, limit: Int = 20): List<PlaceEntry> {
