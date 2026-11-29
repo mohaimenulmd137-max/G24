@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">GeoMotion</string>
+    <string name="studio_subtitle">Offline AI Map Video Studio</string>
+    <string name="tab_ai_brain">AI Brain</string>
+    <string name="tab_audio_sync">Audio Sync</string>
+    <string name="tab_timeline">Timeline</string>
+    <string name="tab_gps_live">Live GPS</string>
+    <string name="export_video">Export MP4</string>
+    <string name="prompt_hint">Write or speak any route, e.g. ঢাকা থেকে কক্সবাজার ২০ সেকেন্ড</string>
+    <string name="generate_video_plan">Auto Create</string>
+    <string name="voice_input">Voice Input</string>
+    <string name="upload_audio">Upload Audio</string>
+    <string name="beat_sync_auto">Beat-Sync Auto</string>
+    <string name="add_location">Add Place</string>
+    <string name="start_gps">Start Live Track</string>
+    <string name="stop_gps">Stop Track</string>
+    <string name="convert_gps_to_video">Make Video from Track</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "GeoMotion",
+  "description": "AI-powered GeoLayers-style map animation video editor with real-time GPS tracking, audio beat-syncing, and MP4 video export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
