@@ -4,12 +4,16 @@ import android.content.Context
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.AudioTrackInfo
+import com.example.model.EasingCurve
 import com.example.model.GpsPoint
+import com.example.model.HighlightedCountryLayer
 import com.example.model.MapStyle
+import com.example.model.MarchingUnitLayer
 import com.example.model.MarkerStyle
 import com.example.model.RouteStyle
 import com.example.model.SceneType
 import com.example.model.TransitionStyle
+import com.example.model.VehicleType
 import com.example.model.VideoProject
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,12 +73,43 @@ class ProjectStorage(private val context: Context) {
                 put("lon", s.lon)
                 put("zoom", s.zoom.toDouble())
                 put("bearing", s.bearing.toDouble())
+                put("tiltDegrees", s.tiltDegrees.toDouble())
                 put("durationMs", s.durationMs)
                 put("transitionMs", s.transitionMs)
                 put("transition", s.transition.name)
+                put("easingCurve", s.easingCurve.name)
                 put("markerStyle", s.markerStyle.name)
+                put("vehicleType", s.vehicleType.name)
+                put("showCalloutDistance", s.showCalloutDistance)
                 put("mapStyleOverride", s.mapStyleOverride?.name ?: "")
                 put("highlightCountry", s.highlightCountry ?: "")
+                if (s.borderColorHex != null) put("borderColorHex", s.borderColorHex)
+                put("borderDrawSpeedSlow", s.borderDrawSpeedSlow)
+                put("emergeOriginFromMap", s.emergeOriginFromMap)
+                val extraArr = JSONArray()
+                s.extraHighlightCountries.forEach { layer ->
+                    extraArr.put(JSONObject().apply {
+                        put("countryName", layer.countryName)
+                        put("colorHex", layer.colorHex)
+                    })
+                }
+                put("extraHighlightCountries", extraArr)
+                val marchArr = JSONArray()
+                s.dualMarchUnits.forEach { u ->
+                    marchArr.put(JSONObject().apply {
+                        put("originName", u.originName)
+                        put("originLat", u.originLat)
+                        put("originLon", u.originLon)
+                        put("targetName", u.targetName)
+                        put("targetLat", u.targetLat)
+                        put("targetLon", u.targetLon)
+                        put("vehicleType", u.vehicleType.name)
+                        put("colorHex", u.colorHex)
+                        put("unitCount", u.unitCount)
+                        put("emergeFromMap", u.emergeFromMap)
+                    })
+                }
+                put("dualMarchUnits", marchArr)
                 put("accentColorHex", s.accentColorHex)
             })
         }
@@ -117,6 +152,33 @@ class ProjectStorage(private val context: Context) {
                 runCatching { MapStyle.valueOf(overrideStr) }.getOrNull()
             } else null
 
+            val extraArr = s.optJSONArray("extraHighlightCountries") ?: JSONArray()
+            val extraLayers = (0 until extraArr.length()).mapNotNull { j ->
+                val objLayer = extraArr.optJSONObject(j) ?: return@mapNotNull null
+                val cname = objLayer.optString("countryName", "").ifBlank { return@mapNotNull null }
+                HighlightedCountryLayer(cname, objLayer.optInt("colorHex", 0xFF00E5FF.toInt()))
+            }
+            val hasBorderColor = s.has("borderColorHex")
+            val marchArr = s.optJSONArray("dualMarchUnits") ?: JSONArray()
+            val marchUnits = (0 until marchArr.length()).mapNotNull { j ->
+                val mu = marchArr.optJSONObject(j) ?: return@mapNotNull null
+                val oName = mu.optString("originName", "").ifBlank { return@mapNotNull null }
+                val tName = mu.optString("targetName", "").ifBlank { return@mapNotNull null }
+                MarchingUnitLayer(
+                    originName = oName,
+                    originLat = mu.optDouble("originLat", 0.0),
+                    originLon = mu.optDouble("originLon", 0.0),
+                    targetName = tName,
+                    targetLat = mu.optDouble("targetLat", 0.0),
+                    targetLon = mu.optDouble("targetLon", 0.0),
+                    vehicleType = runCatching { VehicleType.valueOf(mu.optString("vehicleType", VehicleType.ARMY.name)) }
+                        .getOrDefault(VehicleType.ARMY),
+                    colorHex = mu.optInt("colorHex", 0xFFFF3B30.toInt()),
+                    unitCount = mu.optInt("unitCount", 5),
+                    emergeFromMap = mu.optBoolean("emergeFromMap", true)
+                )
+            }
+
             scenes.add(
                 AnimationScene(
                     id = s.getString("id"),
@@ -128,14 +190,25 @@ class ProjectStorage(private val context: Context) {
                     lon = s.getDouble("lon"),
                     zoom = s.optDouble("zoom", 10.0).toFloat(),
                     bearing = s.optDouble("bearing", 0.0).toFloat(),
+                    tiltDegrees = s.optDouble("tiltDegrees", 24.0).toFloat().coerceIn(0f, 55f),
                     durationMs = s.optLong("durationMs", 4_000L),
                     transitionMs = s.optLong("transitionMs", 1_500L),
                     transition = runCatching { TransitionStyle.valueOf(s.getString("transition")) }
                         .getOrDefault(TransitionStyle.CINEMATIC_ARC),
+                    easingCurve = runCatching { EasingCurve.valueOf(s.optString("easingCurve", EasingCurve.CINEMATIC_EASE.name)) }
+                        .getOrDefault(EasingCurve.CINEMATIC_EASE),
                     markerStyle = runCatching { MarkerStyle.valueOf(s.getString("markerStyle")) }
                         .getOrDefault(MarkerStyle.PULSE_PIN),
+                    vehicleType = runCatching { VehicleType.valueOf(s.optString("vehicleType", VehicleType.AIRPLANE.name)) }
+                        .getOrDefault(VehicleType.AIRPLANE),
+                    showCalloutDistance = s.optBoolean("showCalloutDistance", true),
                     mapStyleOverride = overrideStyle,
                     highlightCountry = s.optString("highlightCountry", "").ifBlank { null },
+                    borderColorHex = if (hasBorderColor) s.optInt("borderColorHex") else null,
+                    borderDrawSpeedSlow = s.optBoolean("borderDrawSpeedSlow", false),
+                    emergeOriginFromMap = s.optBoolean("emergeOriginFromMap", false),
+                    extraHighlightCountries = extraLayers,
+                    dualMarchUnits = marchUnits,
                     accentColorHex = s.optInt("accentColorHex", 0xFF00E5FF.toInt())
                 )
             )

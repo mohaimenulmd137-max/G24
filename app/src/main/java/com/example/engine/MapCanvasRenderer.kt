@@ -1,38 +1,47 @@
 package com.example.engine
 
+import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.example.data.WorldAtlasData
 import com.example.model.AnimationScene
+import com.example.model.EasingCurve
 import com.example.model.GpsPoint
 import com.example.model.MapStyle
+import com.example.model.MarchingUnitLayer
 import com.example.model.MarkerStyle
 import com.example.model.RouteStyle
 import com.example.model.SceneType
 import com.example.model.TransitionStyle
+import com.example.model.VehicleType
 import com.example.model.VideoProject
 import com.example.model.formatDurationHms
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
  * Renders REAL public Slippy Map Tiles (Satellite, Dark Matter, OSM Street, Terrain Topo)
- * blended seamlessly with GeoLayers-3 vector highlights, country polygon glows,
- * animated flight arcs, title cards, blank pauses, and HUD telemetry.
+ * with 3D perspective camera tilt, GeoLayers-3 country highlight border reveals,
+ * animated route vehicles (Plane/Car/Ship/Train/Drone), distance callouts,
+ * title cards, blank pauses, and HUD telemetry.
  */
 class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
 
@@ -41,6 +50,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         val lon: Double,
         val zoom: Float,
         val bearing: Float,
+        val tiltDegrees: Float = 0f,
         val activeSceneIndex: Int,
         val sceneProgress: Float,
         val beatEnergy: Float
@@ -69,6 +79,10 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
     }
 
     private val reusablePath = Path()
+    private val partialPath = Path()
+    private val pathMeasure = PathMeasure()
+    private val camera3d = Camera()
+    private val matrix3d = Matrix()
     private val srcRect = Rect()
     private val dstRect = RectF()
 
@@ -98,33 +112,43 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
 
         val scenes = project.scenes
         if (scenes.isEmpty()) {
-            return CameraState(23.8103, 90.4125, 6.5f, 0f, 0, 0f, beatEnergy)
+            return CameraState(23.8103, 90.4125, 6.5f, 0f, 18f, 0, 0f, beatEnergy)
         }
 
         val (idx, active, localTimeMs) = findSceneAt(project, timeMs)
         if (active == null) {
-            return CameraState(23.8103, 90.4125, 6.5f, 0f, 0, 0f, beatEnergy)
+            return CameraState(23.8103, 90.4125, 6.5f, 0f, 18f, 0, 0f, beatEnergy)
         }
 
         val prev = if (idx > 0) {
-            // Find most recent non-blank scene before idx
             scenes.subList(0, idx).lastOrNull { it.sceneType != SceneType.BLANK_PAUSE } ?: active
         } else {
-            active.copy(zoom = (active.zoom - 3.5f).coerceAtLeast(2.0f))
+            active.copy(zoom = (active.zoom - 3.5f).coerceAtLeast(2.0f), tiltDegrees = 0f)
         }
 
         val sceneProgress = (localTimeMs.toFloat() / active.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
         val transDur = active.transitionMs.coerceIn(250L, active.durationMs)
         val rawTransT = (localTimeMs.toFloat() / transDur).coerceIn(0f, 1f)
 
-        val easedT = when (active.transition) {
+        val transitionBase = when (active.transition) {
             TransitionStyle.BEAT_SNAP -> easeOutExpo(rawTransT)
             TransitionStyle.SMOOTH_GLIDE -> easeInOutCubic(rawTransT)
             TransitionStyle.CINEMATIC_ARC, TransitionStyle.ORBIT_SWEEP -> easeInOutQuint(rawTransT)
         }
+        val rawEased = applyEasingCurve(active.easingCurve, rawTransT, transitionBase)
+        // If emerging from the origin map, linger slightly near origin while squad rises up, then pan smoothly
+        val easedT = if (active.emergeOriginFromMap && active.sceneType == SceneType.ROUTE_JOURNEY) {
+            if (rawTransT < 0.24f) {
+                easeInOutCubic(rawTransT / 0.24f) * 0.08f
+            } else {
+                0.08f + easeInOutCubic(((rawTransT - 0.24f) / 0.76f).coerceIn(0f, 1f)) * 0.92f
+            }
+        } else {
+            rawEased
+        }
 
         val lat = lerp(prev.lat, active.lat, easedT.toDouble())
-        val lon = lerp(prev.lon, active.lon, easedT.toDouble())
+        val lon = lerpShortestLon(prev.lon, active.lon, easedT.toDouble())
 
         val distKm = InAppDecisionEngine.haversineKm(prev.lat, prev.lon, active.lat, active.lon)
         val dipDepth = when {
@@ -148,8 +172,11 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             0f
         }
         val bearing = lerp(prev.bearing.toDouble(), active.bearing.toDouble(), easedT.toDouble()).toFloat() + orbitExtra
+        val tilt = lerp(prev.tiltDegrees.toDouble(), active.tiltDegrees.toDouble(), easedT.toDouble())
+            .toFloat()
+            .coerceIn(0f, 55f)
 
-        return CameraState(lat, lon, zoom, bearing, idx, sceneProgress, beatEnergy)
+        return CameraState(lat, lon, zoom, bearing, tilt, idx, sceneProgress, beatEnergy)
     }
 
     fun renderFrame(
@@ -205,6 +232,19 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         }
 
         canvas.save()
+        // 3D Perspective Camera Tilt (GeoLayers-3 Horizon Depth!)
+        if (cam.tiltDegrees > 1.0f) {
+            val pivotX = width * 0.5f
+            val pivotY = height * 0.56f
+            camera3d.save()
+            camera3d.setLocation(0f, 0f, -14f)
+            camera3d.rotateX(cam.tiltDegrees.coerceIn(0f, 55f))
+            camera3d.getMatrix(matrix3d)
+            camera3d.restore()
+            matrix3d.preTranslate(-pivotX, -pivotY)
+            matrix3d.postTranslate(pivotX, pivotY)
+            canvas.concat(matrix3d)
+        }
         if (abs(cam.bearing) > 0.05f) {
             canvas.rotate(-cam.bearing, width * 0.5f, height * 0.5f)
         }
@@ -231,11 +271,41 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             drawGraticule(canvas, width, height, activeStyle, cam, ::projectX, ::projectY)
         }
 
-        // 5. Country Highlight Polygon Glow (for COUNTRY_HIGHLIGHT scenes!)
-        if (activeScene?.sceneType == SceneType.COUNTRY_HIGHLIGHT) {
-            val cName = activeScene.highlightCountry ?: activeScene.placeName
-            WorldAtlasData.countryHighlights[cName]?.let { poly ->
-                drawCountryHighlight(canvas, poly, activeStyle.accentHex, cam.sceneProgress, ::projectX, ::projectY)
+        // 5. Country Highlight Polygon Glow + Animated Border Reveal (All 200+ Countries, Multi-Color & Compare!)
+        if (activeScene != null) {
+            val drawHighlight = activeScene.sceneType == SceneType.COUNTRY_HIGHLIGHT ||
+                activeScene.highlightCountry != null ||
+                activeScene.extraHighlightCountries.isNotEmpty()
+            if (drawHighlight) {
+                activeScene.extraHighlightCountries.forEach { layer ->
+                    WorldAtlasData.findCountryHighlight(layer.countryName)?.let { poly ->
+                        drawCountryHighlight(
+                            canvas = canvas,
+                            pts = poly,
+                            accentHex = layer.colorHex,
+                            progress = cam.sceneProgress,
+                            slowDraw = activeScene.borderDrawSpeedSlow,
+                            projectX = ::projectX,
+                            projectY = ::projectY
+                        )
+                    }
+                }
+                val primaryName = activeScene.highlightCountry
+                    ?: if (activeScene.sceneType == SceneType.COUNTRY_HIGHLIGHT) activeScene.placeName else null
+                if (primaryName != null && activeScene.extraHighlightCountries.none { it.countryName.equals(primaryName, ignoreCase = true) }) {
+                    WorldAtlasData.findCountryHighlight(primaryName)?.let { poly ->
+                        val cHex = activeScene.borderColorHex ?: activeScene.accentColorHex
+                        drawCountryHighlight(
+                            canvas = canvas,
+                            pts = poly,
+                            accentHex = cHex,
+                            progress = cam.sceneProgress,
+                            slowDraw = activeScene.borderDrawSpeedSlow,
+                            projectX = ::projectX,
+                            projectY = ::projectY
+                        )
+                    }
+                }
             }
         }
 
@@ -244,11 +314,13 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             drawGpsTrack(canvas, project.gpsTrack, ::projectX, ::projectY)
         }
 
-        // 7. Animated Route Arc (for ROUTE_JOURNEY or multi-scene continuity)
+        // 7. Animated Route Arc + Moving Vehicle / Marching Squad + Distance Info
+        var legDistanceKm: Double? = null
         if (project.routeStyle != RouteStyle.NONE && sceneIdx > 0 && activeScene?.sceneType == SceneType.ROUTE_JOURNEY) {
             val prevScene = project.scenes.subList(0, sceneIdx)
                 .lastOrNull { it.sceneType != SceneType.BLANK_PAUSE && it.sceneType != SceneType.TEXT_TITLE_CARD }
             if (prevScene != null) {
+                legDistanceKm = InAppDecisionEngine.haversineKm(prevScene.lat, prevScene.lon, activeScene.lat, activeScene.lon)
                 val transProgress = (localTimeMs.toFloat() / activeScene.transitionMs.coerceAtLeast(300L)).coerceIn(0f, 1f)
                 drawSingleAnimatedRoute(
                     canvas = canvas,
@@ -259,14 +331,33 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                     progress = transProgress,
                     timeMs = timeMs,
                     beatEnergy = cam.beatEnergy,
-                    projectX = ::projectX,
+                    pixelsPerWorldWidth = pixelsPerWorldWidth,
+                    centerMx = centerMx,
+                    width = width,
                     projectY = ::projectY
                 )
             }
         }
 
-        // 8. Active Destination Pin & GeoLayers Callout
-        if (activeScene != null && activeScene.sceneType != SceneType.TEXT_TITLE_CARD) {
+        // 7b. Dual / Concurrent Map-Emerging & Marching Forces ("দুজনের প্রস্তুতি একসাথে দেখাও")
+        if (activeScene != null && activeScene.dualMarchUnits.isNotEmpty()) {
+            drawDualMarchingUnits(
+                canvas = canvas,
+                style = activeStyle,
+                units = activeScene.dualMarchUnits,
+                sceneProgress = cam.sceneProgress,
+                timeMs = timeMs,
+                beatEnergy = cam.beatEnergy,
+                pixelsPerWorldWidth = pixelsPerWorldWidth,
+                centerMx = centerMx,
+                width = width,
+                projectX = ::projectX,
+                projectY = ::projectY
+            )
+        }
+
+        // 8. Active Destination Pin & GeoLayers Callout (skip midpoint pin if dual overview has country labels)
+        if (activeScene != null && activeScene.sceneType != SceneType.TEXT_TITLE_CARD && activeScene.dualMarchUnits.isEmpty()) {
             val appear = (localTimeMs / 450f).coerceIn(0f, 1f)
             drawScenePinAndLabel(
                 canvas = canvas,
@@ -275,12 +366,25 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 appearProgress = appear,
                 timeMs = timeMs,
                 beatEnergy = cam.beatEnergy,
+                legDistanceKm = legDistanceKm,
                 projectX = ::projectX,
                 projectY = ::projectY
             )
         }
 
         canvas.restore()
+
+        // 8b. Atmospheric Horizon Haze when tilted in 3D
+        if (cam.tiltDegrees > 12f) {
+            val hazeAlpha = ((cam.tiltDegrees - 12f) / 43f * 130f).toInt().coerceIn(20, 140)
+            oceanPaint.shader = LinearGradient(
+                0f, 0f, 0f, height * 0.28f,
+                (activeStyle.oceanTopHex and 0x00FFFFFF) or (hazeAlpha shl 24),
+                0x00000000,
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(0f, 0f, width, height * 0.28f, oceanPaint)
+        }
 
         // 9. Title Card Overlay (for TEXT_TITLE_CARD scenes)
         if (manualCameraOverride == null && activeScene?.sceneType == SceneType.TEXT_TITLE_CARD) {
@@ -408,6 +512,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         pts: FloatArray,
         accentHex: Int,
         progress: Float,
+        slowDraw: Boolean = false,
         projectX: (Double) -> Float,
         projectY: (Double) -> Float
     ) {
@@ -419,13 +524,38 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         }
         reusablePath.close()
 
-        val pulseAlpha = (45 + (sin(progress * PI * 4) * 20).toInt()).coerceIn(25, 85)
-        fillPaint.color = (accentHex and 0x00FFFFFF) or (pulseAlpha shl 24)
-        canvas.drawPath(reusablePath, fillPaint)
+        val revealWindow = if (slowDraw) 0.78f else 0.38f
+        val revealT = (progress / revealWindow).coerceIn(0f, 1f)
+        val fillFade = ((progress - 0.1f) / 0.35f).coerceIn(0f, 1f)
+        val pulseAlpha = ((52 + (sin(progress * PI * 4) * 20).toInt()) * fillFade).toInt().coerceIn(0, 95)
+        if (pulseAlpha > 0) {
+            fillPaint.color = (accentHex and 0x00FFFFFF) or (pulseAlpha shl 24)
+            canvas.drawPath(reusablePath, fillPaint)
+        }
+
+        // Animated progressive border/underline draw via PathMeasure
+        pathMeasure.setPath(reusablePath, false)
+        partialPath.reset()
+        val drawDist = pathMeasure.length * revealT
+        pathMeasure.getSegment(0f, drawDist, partialPath, true)
+
+        strokePaint.color = (accentHex and 0x00FFFFFF) or 0x66000000
+        strokePaint.strokeWidth = 11f
+        canvas.drawPath(partialPath, strokePaint)
 
         strokePaint.color = accentHex
-        strokePaint.strokeWidth = 4.2f
-        canvas.drawPath(reusablePath, strokePaint)
+        strokePaint.strokeWidth = 4.6f
+        canvas.drawPath(partialPath, strokePaint)
+
+        // Glowing pen-tip dot while drawing the country border
+        if (revealT in 0.02f..0.99f && pathMeasure.length > 0f) {
+            val pos = FloatArray(2)
+            pathMeasure.getPosTan(drawDist, pos, null)
+            fillPaint.color = 0xFFFFFFFF.toInt()
+            canvas.drawCircle(pos[0], pos[1], 5.5f, fillPaint)
+            fillPaint.color = (accentHex and 0x00FFFFFF) or 0x88000000.toInt()
+            canvas.drawCircle(pos[0], pos[1], 11f, fillPaint)
+        }
     }
 
     private fun drawGraticule(
@@ -490,27 +620,61 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         progress: Float,
         timeMs: Long,
         beatEnergy: Float,
-        projectX: (Double) -> Float,
+        pixelsPerWorldWidth: Double,
+        centerMx: Double,
+        width: Float,
         projectY: (Double) -> Float
     ) {
         if (progress <= 0.01f) return
-        val x1 = projectX(from.lon)
+        val x1 = projectWrappedX(from.lon, centerMx, pixelsPerWorldWidth, width)
         val y1 = projectY(from.lat)
-        val x2 = projectX(to.lon)
+        val targetDeltaX = shortestLonDeltaNorm(from.lon, to.lon) * pixelsPerWorldWidth
+        val x2 = x1 + targetDeltaX.toFloat()
         val y2 = projectY(to.lat)
+
+        val emergeMode = to.emergeOriginFromMap || to.vehicleType == VehicleType.ARMY || to.vehicleType == VehicleType.PEOPLE
+        val riseT = if (emergeMode) (progress / 0.24f).coerceIn(0f, 1f) else 1f
+        val walkT = if (emergeMode) ((progress - 0.18f) / 0.82f).coerceIn(0f, 1f) else progress
+
+        // Expanding spawn portal ring on the origin country map while squad rises up
+        if (emergeMode && progress < 0.36f) {
+            drawMapEmergePortal(canvas, x1, y1, to.borderColorHex ?: style.accentHex, riseT)
+        }
 
         val midX = (x1 + x2) * 0.5f
         val midY = (y1 + y2) * 0.5f
         val distPx = sqrt((x2 - x1).pow(2) + (y2 - y1).pow(2))
-        val curveLift = (distPx * 0.22f).coerceIn(18f, 180f)
+        val isAerial = to.vehicleType == VehicleType.AIRPLANE || to.vehicleType == VehicleType.DRONE
+        val isGroundMarch = to.vehicleType == VehicleType.ARMY || to.vehicleType == VehicleType.PEOPLE
+        val curveLift = when {
+            isAerial -> (distPx * 0.25f).coerceIn(22f, 200f)
+            isGroundMarch -> (distPx * 0.04f).coerceIn(4f, 28f)
+            else -> (distPx * 0.08f).coerceIn(8f, 55f)
+        }
         val ctrlX = midX
         val ctrlY = midY - curveLift
 
+        // Draw subtle ground shadow line for aerial routes
+        if (isAerial) {
+            strokePaint.color = 0x44000000
+            strokePaint.strokeWidth = 3f
+            canvas.drawLine(
+                x1,
+                y1,
+                lerp(x1.toDouble(), x2.toDouble(), walkT.toDouble()).toFloat(),
+                lerp(y1.toDouble(), y2.toDouble(), walkT.toDouble()).toFloat(),
+                strokePaint
+            )
+        }
+
+        val effectivePathColor = to.borderColorHex ?: style.routeHex
         reusablePath.reset()
         val steps = 36
-        val activeSteps = (steps * progress).toInt().coerceAtLeast(1)
+        val activeSteps = (steps * walkT).toInt().coerceAtLeast(1)
         var headX = x1
         var headY = y1
+        var prevHeadX = x1
+        var prevHeadY = y1
 
         for (s in 0..activeSteps) {
             val t = s.toFloat() / steps
@@ -518,28 +682,456 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             val px = inv * inv * x1 + 2f * inv * t * ctrlX + t * t * x2
             val py = inv * inv * y1 + 2f * inv * t * ctrlY + t * t * y2
             if (s == 0) reusablePath.moveTo(px, py) else reusablePath.lineTo(px, py)
+            prevHeadX = headX
+            prevHeadY = headY
             headX = px
             headY = py
         }
 
-        routeGlowPaint.color = (style.routeHex and 0x00FFFFFF) or ((90 + beatEnergy * 90).toInt() shl 24)
-        routeGlowPaint.strokeWidth = 10f + beatEnergy * 5f
-        canvas.drawPath(reusablePath, routeGlowPaint)
+        if (walkT > 0.01f) {
+            routeGlowPaint.color = (effectivePathColor and 0x00FFFFFF) or ((90 + beatEnergy * 90).toInt() shl 24)
+            routeGlowPaint.strokeWidth = 10f + beatEnergy * 5f
+            canvas.drawPath(reusablePath, routeGlowPaint)
 
-        routePaint.color = style.routeHex
-        routePaint.strokeWidth = 4.5f
-        routePaint.pathEffect = if (routeStyle == RouteStyle.DASHED_TELEMETRY) {
-            DashPathEffect(floatArrayOf(16f, 10f), -(timeMs / 20f))
-        } else null
-        canvas.drawPath(reusablePath, routePaint)
-        routePaint.pathEffect = null
-
-        if (progress < 0.99f) {
-            fillPaint.color = 0xFFFFFFFF.toInt()
-            canvas.drawCircle(headX, headY, 6.5f + beatEnergy * 3f, fillPaint)
-            fillPaint.color = (style.routeHex and 0x00FFFFFF) or 0x66000000
-            canvas.drawCircle(headX, headY, 13f + beatEnergy * 6f, fillPaint)
+            routePaint.color = effectivePathColor
+            routePaint.strokeWidth = if (isGroundMarch) 4f else 4.5f
+            routePaint.pathEffect = if (routeStyle == RouteStyle.DASHED_TELEMETRY || isGroundMarch) {
+                DashPathEffect(floatArrayOf(12f, 10f), -(timeMs / 22f))
+            } else null
+            canvas.drawPath(reusablePath, routePaint)
+            routePaint.pathEffect = null
         }
+
+        val angleDeg = if (walkT <= 0.02f) {
+            Math.toDegrees(atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())).toFloat()
+        } else {
+            Math.toDegrees(atan2((headY - prevHeadY).toDouble(), (headX - prevHeadX).toDouble())).toFloat()
+        }
+
+        if (isGroundMarch || progress < 0.99f) {
+            drawRouteVehicle(
+                canvas = canvas,
+                x = if (walkT <= 0.01f) x1 else headX,
+                y = if (walkT <= 0.01f) y1 else headY,
+                angleDeg = angleDeg,
+                vehicle = to.vehicleType,
+                style = style,
+                teamColorHex = to.borderColorHex ?: style.accentHex,
+                riseProgress = riseT,
+                isWalking = walkT > 0.01f && walkT < 0.99f,
+                beatEnergy = beatEnergy,
+                timeMs = timeMs
+            )
+        }
+    }
+
+    private fun drawDualMarchingUnits(
+        canvas: Canvas,
+        style: MapStyle,
+        units: List<MarchingUnitLayer>,
+        sceneProgress: Float,
+        timeMs: Long,
+        beatEnergy: Float,
+        pixelsPerWorldWidth: Double,
+        centerMx: Double,
+        width: Float,
+        projectX: (Double) -> Float,
+        projectY: (Double) -> Float
+    ) {
+        units.forEachIndexed { idx, u ->
+            val stagger = (idx * 0.08f).coerceAtMost(0.24f)
+            val localP = ((sceneProgress - stagger) / (1f - stagger)).coerceIn(0f, 1f)
+            val riseT = if (u.emergeFromMap) (localP / 0.25f).coerceIn(0f, 1f) else 1f
+            val walkT = if (u.emergeFromMap) ((localP - 0.18f) / 0.82f).coerceIn(0f, 1f) else localP
+
+            val x1 = projectWrappedX(u.originLon, centerMx, pixelsPerWorldWidth, width)
+            val y1 = projectY(u.originLat)
+            val deltaX = shortestLonDeltaNorm(u.originLon, u.targetLon) * pixelsPerWorldWidth
+            val x2 = x1 + deltaX.toFloat()
+            val y2 = projectY(u.targetLat)
+
+            // Draw origin force label badge & spawn ripple
+            drawCountryForceBadge(canvas, x1, y1, u.originName, u.colorHex, style)
+            if (u.emergeFromMap && localP < 0.40f) {
+                drawMapEmergePortal(canvas, x1, y1, u.colorHex, riseT)
+            }
+
+            // Slight curved ground path
+            val distPx = sqrt((x2 - x1).pow(2) + (y2 - y1).pow(2))
+            val ctrlX = (x1 + x2) * 0.5f
+            val ctrlY = (y1 + y2) * 0.5f - (distPx * 0.05f).coerceIn(6f, 36f) + (if (idx % 2 == 1) 18f else -10f)
+
+            // Draw faint full planned route line so audience sees both sides' direction immediately
+            reusablePath.reset()
+            reusablePath.moveTo(x1, y1)
+            reusablePath.quadTo(ctrlX, ctrlY, x2, y2)
+            strokePaint.color = (u.colorHex and 0x00FFFFFF) or 0x44000000
+            strokePaint.strokeWidth = 2.4f
+            strokePaint.pathEffect = DashPathEffect(floatArrayOf(8f, 10f), 0f)
+            canvas.drawPath(reusablePath, strokePaint)
+            strokePaint.pathEffect = null
+
+            // Draw active marched path up to walkT
+            val steps = 32
+            val activeSteps = (steps * walkT).toInt().coerceAtLeast(1)
+            reusablePath.reset()
+            var headX = x1
+            var headY = y1
+            var prevX = x1
+            var prevY = y1
+            for (s in 0..activeSteps) {
+                val t = s.toFloat() / steps
+                val inv = 1f - t
+                val px = inv * inv * x1 + 2f * inv * t * ctrlX + t * t * x2
+                val py = inv * inv * y1 + 2f * inv * t * ctrlY + t * t * y2
+                if (s == 0) reusablePath.moveTo(px, py) else reusablePath.lineTo(px, py)
+                prevX = headX
+                prevY = headY
+                headX = px
+                headY = py
+            }
+            if (walkT > 0.01f) {
+                routeGlowPaint.color = (u.colorHex and 0x00FFFFFF) or 0x66000000
+                routeGlowPaint.strokeWidth = 9f
+                canvas.drawPath(reusablePath, routeGlowPaint)
+
+                routePaint.color = u.colorHex
+                routePaint.strokeWidth = 3.8f
+                routePaint.pathEffect = DashPathEffect(floatArrayOf(12f, 8f), -(timeMs / 24f))
+                canvas.drawPath(reusablePath, routePaint)
+                routePaint.pathEffect = null
+            }
+
+            val angleDeg = if (walkT <= 0.02f) {
+                Math.toDegrees(atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())).toFloat()
+            } else {
+                Math.toDegrees(atan2((headY - prevY).toDouble(), (headX - prevX).toDouble())).toFloat()
+            }
+
+            drawRouteVehicle(
+                canvas = canvas,
+                x = if (walkT <= 0.01f) x1 else headX,
+                y = if (walkT <= 0.01f) y1 else headY,
+                angleDeg = angleDeg,
+                vehicle = u.vehicleType,
+                style = style,
+                teamColorHex = u.colorHex,
+                riseProgress = riseT,
+                isWalking = walkT > 0.01f && walkT < 0.99f,
+                beatEnergy = beatEnergy,
+                timeMs = timeMs + idx * 170L
+            )
+        }
+    }
+
+    private fun drawMapEmergePortal(canvas: Canvas, x: Float, y: Float, colorHex: Int, riseT: Float) {
+        val alpha = ((1f - riseT * 0.65f) * 210f).toInt().coerceIn(0, 220)
+        val r = 10f + riseT * 26f
+        strokePaint.color = (colorHex and 0x00FFFFFF) or (alpha shl 24)
+        strokePaint.strokeWidth = 3f
+        canvas.drawOval(RectF(x - r, y - r * 0.55f, x + r, y + r * 0.55f), strokePaint)
+        strokePaint.color = 0xAAFFFFFF.toInt()
+        strokePaint.strokeWidth = 1.6f
+        canvas.drawOval(RectF(x - r * 0.6f, y - r * 0.33f, x + r * 0.6f, y + r * 0.33f), strokePaint)
+    }
+
+    private fun drawCountryForceBadge(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        label: String,
+        colorHex: Int,
+        style: MapStyle
+    ) {
+        fillPaint.color = colorHex
+        canvas.drawCircle(x, y, 6f, fillPaint)
+        fillPaint.color = 0xFFFFFFFF.toInt()
+        canvas.drawCircle(x, y, 2.5f, fillPaint)
+
+        monoPaint.textSize = 16f
+        val tw = monoPaint.measureText(label) + 18f
+        val bx = x - tw * 0.5f
+        val by = y + 14f
+        fillPaint.color = style.labelBgHex
+        canvas.drawRoundRect(RectF(bx, by, bx + tw, by + 24f), 8f, 8f, fillPaint)
+        strokePaint.color = colorHex
+        strokePaint.strokeWidth = 1.5f
+        canvas.drawRoundRect(RectF(bx, by, bx + tw, by + 24f), 8f, 8f, strokePaint)
+        monoPaint.color = 0xFFFFFFFF.toInt()
+        canvas.drawText(label, bx + 9f, by + 17f, monoPaint)
+    }
+
+    private fun drawRouteVehicle(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        angleDeg: Float,
+        vehicle: VehicleType,
+        style: MapStyle,
+        teamColorHex: Int = style.accentHex,
+        riseProgress: Float = 1f,
+        isWalking: Boolean = true,
+        beatEnergy: Float,
+        timeMs: Long
+    ) {
+        if (vehicle == VehicleType.NONE) {
+            fillPaint.color = 0xFFFFFFFF.toInt()
+            canvas.drawCircle(x, y, 6.5f + beatEnergy * 3f, fillPaint)
+            return
+        }
+
+        if (vehicle == VehicleType.ARMY || vehicle == VehicleType.PEOPLE) {
+            drawVectorMarchingSquad(
+                canvas = canvas,
+                x = x,
+                y = y,
+                angleDeg = angleDeg,
+                isArmy = vehicle == VehicleType.ARMY,
+                teamColorHex = teamColorHex,
+                riseProgress = riseProgress,
+                isWalking = isWalking,
+                beatEnergy = beatEnergy,
+                timeMs = timeMs
+            )
+            return
+        }
+
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.rotate(angleDeg)
+        val scale = (1.0f + beatEnergy * 0.16f) * riseProgress.coerceIn(0.2f, 1f)
+        canvas.scale(scale, scale)
+
+        when (vehicle) {
+            VehicleType.AIRPLANE -> {
+                // Drop shadow
+                fillPaint.color = 0x55000000
+                canvas.drawCircle(-4f, 10f, 9f, fillPaint)
+                // Sleek jet silhouette pointing +X
+                reusablePath.reset()
+                reusablePath.moveTo(16f, 0f)
+                reusablePath.lineTo(4f, -3f)
+                reusablePath.lineTo(-5f, -15f)
+                reusablePath.lineTo(-8f, -15f)
+                reusablePath.lineTo(-3f, -3f)
+                reusablePath.lineTo(-12f, -2.5f)
+                reusablePath.lineTo(-16f, -7f)
+                reusablePath.lineTo(-18f, -7f)
+                reusablePath.lineTo(-15f, 0f)
+                reusablePath.lineTo(-18f, 7f)
+                reusablePath.lineTo(-16f, 7f)
+                reusablePath.lineTo(-12f, 2.5f)
+                reusablePath.lineTo(-3f, 3f)
+                reusablePath.lineTo(-8f, 15f)
+                reusablePath.lineTo(-5f, 15f)
+                reusablePath.lineTo(4f, 3f)
+                reusablePath.close()
+                fillPaint.color = 0xFFFFFFFF.toInt()
+                canvas.drawPath(reusablePath, fillPaint)
+                strokePaint.color = style.accentHex
+                strokePaint.strokeWidth = 1.4f
+                canvas.drawPath(reusablePath, strokePaint)
+            }
+            VehicleType.CAR -> {
+                fillPaint.color = style.accentHex
+                canvas.drawRoundRect(RectF(-12f, -6.5f, 12f, 6.5f), 4f, 4f, fillPaint)
+                fillPaint.color = 0xFF0F172A.toInt()
+                canvas.drawRoundRect(RectF(-5f, -4.5f, 6f, 4.5f), 2f, 2f, fillPaint)
+                fillPaint.color = 0xFFFFF59D.toInt()
+                canvas.drawCircle(11f, -3.5f, 2f, fillPaint)
+                canvas.drawCircle(11f, 3.5f, 2f, fillPaint)
+            }
+            VehicleType.SHIP -> {
+                reusablePath.reset()
+                reusablePath.moveTo(15f, 0f)
+                reusablePath.lineTo(4f, -6.5f)
+                reusablePath.lineTo(-13f, -5.5f)
+                reusablePath.lineTo(-13f, 5.5f)
+                reusablePath.lineTo(4f, 6.5f)
+                reusablePath.close()
+                fillPaint.color = 0xFFFFFFFF.toInt()
+                canvas.drawPath(reusablePath, fillPaint)
+                fillPaint.color = style.routeHex
+                canvas.drawRect(-7f, -3f, 3f, 3f, fillPaint)
+            }
+            VehicleType.TRAIN -> {
+                fillPaint.color = style.routeHex
+                canvas.drawRoundRect(RectF(-15f, -5f, 13f, 5f), 3f, 3f, fillPaint)
+                fillPaint.color = 0xFFFFFFFF.toInt()
+                canvas.drawRect(5f, -3.5f, 10f, 3.5f, fillPaint)
+                canvas.drawRect(-10f, -3f, 1f, 3f, fillPaint)
+            }
+            VehicleType.DRONE -> {
+                strokePaint.color = 0xFFFFFFFF.toInt()
+                strokePaint.strokeWidth = 2.4f
+                canvas.drawLine(-9f, -9f, 9f, 9f, strokePaint)
+                canvas.drawLine(-9f, 9f, 9f, -9f, strokePaint)
+                val rotorSpin = ((timeMs % 200L) / 200f) * 3f
+                strokePaint.color = style.accentHex
+                strokePaint.strokeWidth = 1.6f
+                listOf(-9f to -9f, 9f to -9f, -9f to 9f, 9f to 9f).forEach { (rx, ry) ->
+                    canvas.drawCircle(rx, ry, 4.5f + rotorSpin * 0.4f, strokePaint)
+                }
+                fillPaint.color = style.routeHex
+                canvas.drawCircle(0f, 0f, 4f, fillPaint)
+            }
+            VehicleType.NONE, VehicleType.ARMY, VehicleType.PEOPLE -> {}
+        }
+        canvas.restore()
+    }
+
+    /**
+     * Draws an animated vector squad of soldiers or people rising upright out of the map
+     * and marching step-by-step ("টুক টুক পায়ে হাঁটা") in formation toward the target.
+     */
+    private fun drawVectorMarchingSquad(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        angleDeg: Float,
+        isArmy: Boolean,
+        teamColorHex: Int,
+        riseProgress: Float,
+        isWalking: Boolean,
+        beatEnergy: Float,
+        timeMs: Long
+    ) {
+        val dirRad = Math.toRadians(angleDeg.toDouble())
+        val facingSign = if (cos(dirRad) >= 0) 1f else -1f
+        val riseEased = easeOutBack(riseProgress.coerceIn(0f, 1f))
+        val popScale = (0.12f + riseEased * 0.92f) * (1f + beatEnergy * 0.1f)
+
+        // Squad halo ring on map ground
+        fillPaint.color = (teamColorHex and 0x00FFFFFF) or 0x33000000
+        canvas.drawOval(RectF(x - 26f, y - 10f, x + 26f, y + 10f), fillPaint)
+
+        // 5-figure formation offsets (dx relative to squad center, dy depth offset)
+        val formation = listOf(
+            Triple(-16f * facingSign, -6f, 0.86f),
+            Triple(-14f * facingSign, 7f, 0.92f),
+            Triple(-2f * facingSign, -8f, 0.92f),
+            Triple(0f, 6f, 0.98f),
+            Triple(12f * facingSign, 0f, 1.08f) // Squad leader in front
+        )
+
+        formation.forEachIndexed { idx, (ox, oy, fScale) ->
+            val fx = x + ox
+            val fy = y + oy
+            val strideSpeed = if (isWalking) (timeMs / 115.0) + idx * 1.35 else 0.0
+            val bob = if (isWalking) -abs(sin(strideSpeed)).toFloat() * 3.8f else 0f
+            val legSwing = if (isWalking) sin(strideSpeed).toFloat() * 5.8f else 0f
+            val armSwing = -legSwing * 0.7f
+
+            canvas.save()
+            canvas.translate(fx, fy + bob)
+            // Anchor rise from the feet upward out of the map
+            canvas.scale(popScale * fScale * facingSign, popScale * fScale)
+
+            // Ground shadow
+            fillPaint.color = 0x55000000
+            canvas.drawOval(RectF(-6f, -2f - bob * 0.4f, 6f, 2f - bob * 0.4f), fillPaint)
+
+            // Back leg & Front leg (walking "টুক টুক" stride)
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            strokePaint.strokeWidth = 2.8f
+            strokePaint.color = 0xFF1E293B.toInt()
+            canvas.drawLine(-1f, -9f, -1f - legSwing, 0f, strokePaint)
+            strokePaint.color = if (isArmy) 0xFF334155.toInt() else 0xFF475569.toInt()
+            canvas.drawLine(1f, -9f, 1f + legSwing, 0f, strokePaint)
+
+            // Torso / Uniform
+            val bodyColor = if (isArmy) teamColorHex else blendTeamColor(teamColorHex, idx)
+            fillPaint.color = bodyColor
+            canvas.drawRoundRect(RectF(-4.2f, -18f, 4.2f, -8.5f), 2.5f, 2.5f, fillPaint)
+            strokePaint.color = 0xFFFFFFFF.toInt()
+            strokePaint.strokeWidth = 1.0f
+            canvas.drawRoundRect(RectF(-4.2f, -18f, 4.2f, -8.5f), 2.5f, 2.5f, strokePaint)
+
+            // Arm & Equipment (Rifle/Flag for Army, swinging arm for People)
+            strokePaint.color = 0xFFE2E8F0.toInt()
+            strokePaint.strokeWidth = 2.0f
+            if (isArmy) {
+                canvas.drawLine(1f, -16f, 6f, -13f + armSwing * 0.25f, strokePaint)
+                // Tactical rifle / standard silhouette
+                strokePaint.color = 0xFFFFFFFF.toInt()
+                strokePaint.strokeWidth = 1.8f
+                canvas.drawLine(3f, -13f, 11f, -17f, strokePaint)
+                if (idx == formation.lastIndex) {
+                    // Leader carries a glowing team flag!
+                    strokePaint.color = 0xFFFFFFFF.toInt()
+                    strokePaint.strokeWidth = 1.6f
+                    canvas.drawLine(4f, -14f, 4f, -31f, strokePaint)
+                    fillPaint.color = teamColorHex
+                    reusablePath.reset()
+                    reusablePath.moveTo(4f, -31f)
+                    reusablePath.lineTo(15f, -27.5f)
+                    reusablePath.lineTo(4f, -24f)
+                    reusablePath.close()
+                    canvas.drawPath(reusablePath, fillPaint)
+                }
+            } else {
+                canvas.drawLine(0f, -16f, armSwing * 0.7f, -10f, strokePaint)
+            }
+
+            // Head
+            fillPaint.color = 0xFFFFE0B2.toInt()
+            canvas.drawCircle(0.5f, -22f, 3.6f, fillPaint)
+
+            // Military Helmet for Army
+            if (isArmy) {
+                fillPaint.color = teamColorHex
+                canvas.drawArc(RectF(-3.8f, -26.4f, 4.8f, -19.5f), 180f, 180f, true, fillPaint)
+                strokePaint.color = 0xFFFFFFFF.toInt()
+                strokePaint.strokeWidth = 1f
+                canvas.drawArc(RectF(-3.8f, -26.4f, 4.8f, -19.5f), 180f, 180f, true, strokePaint)
+            }
+
+            canvas.restore()
+        }
+    }
+
+    private fun blendTeamColor(baseHex: Int, idx: Int): Int {
+        return when (idx % 3) {
+            0 -> baseHex
+            1 -> 0xFF38BDF8.toInt()
+            else -> 0xFFFBBF24.toInt()
+        }
+    }
+
+    private fun easeOutBack(t: Float): Float {
+        val c1 = 1.70158f
+        val c3 = c1 + 1f
+        val x = t - 1f
+        return (1f + c3 * x * x * x + c1 * x * x).coerceAtLeast(0f)
+    }
+
+    private fun shortestLonDeltaNorm(lonA: Double, lonB: Double): Double {
+        var d = (lonB - lonA) / 360.0
+        while (d > 0.5) d -= 1.0
+        while (d < -0.5) d += 1.0
+        return d
+    }
+
+    private fun lerpShortestLon(lonA: Double, lonB: Double, t: Double): Double {
+        var delta = lonB - lonA
+        while (delta > 180.0) delta -= 360.0
+        while (delta < -180.0) delta += 360.0
+        var res = lonA + delta * t
+        while (res > 180.0) res -= 360.0
+        while (res < -180.0) res += 360.0
+        return res
+    }
+
+    private fun projectWrappedX(
+        lon: Double,
+        centerMx: Double,
+        pixelsPerWorldWidth: Double,
+        width: Float
+    ): Float {
+        var dx = lonToMercatorX(lon) - centerMx
+        if (dx > 0.5) dx -= 1.0
+        if (dx < -0.5) dx += 1.0
+        return width * 0.5f + (dx * pixelsPerWorldWidth).toFloat()
     }
 
     private fun drawScenePinAndLabel(
@@ -549,6 +1141,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         appearProgress: Float,
         timeMs: Long,
         beatEnergy: Float,
+        legDistanceKm: Double?,
         projectX: (Double) -> Float,
         projectY: (Double) -> Float
     ) {
@@ -576,7 +1169,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             }
         }
 
-        fillPaint.color = style.accentHex
+        val pinColor = scene.borderColorHex ?: style.accentHex
+        fillPaint.color = pinColor
         canvas.drawCircle(x, y, 7.5f * appearProgress, fillPaint)
         fillPaint.color = 0xFFFFFFFF.toInt()
         canvas.drawCircle(x, y, 3.2f * appearProgress, fillPaint)
@@ -584,7 +1178,13 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         textPaint.textSize = 24f
         monoPaint.textSize = 15f
         val title = scene.placeName
-        val sub = scene.subtitle.ifBlank { "${"%.2f".format(scene.lat)}°, ${"%.2f".format(scene.lon)}°" }
+        val baseSub = scene.subtitle.ifBlank { "${"%.2f".format(scene.lat)}°, ${"%.2f".format(scene.lon)}°" }
+        val distSuffix = if (scene.showCalloutDistance && legDistanceKm != null && legDistanceKm >= 1.0) {
+            val vLabel = if (scene.vehicleType != VehicleType.NONE) " • ${scene.vehicleType.displayName}" else ""
+            " • ${legDistanceKm.roundToInt()} km$vLabel"
+        } else ""
+        val sub = baseSub + distSuffix
+
         val titleW = textPaint.measureText(title)
         val subW = monoPaint.measureText(sub)
         val boxW = maxOf(titleW, subW) + 28f
@@ -719,6 +1319,13 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
     }
 
     private fun lerp(a: Double, b: Double, t: Double): Double = a + (b - a) * t
+
+    private fun applyEasingCurve(curve: EasingCurve, rawT: Float, transitionBase: Float): Float = when (curve) {
+        EasingCurve.CINEMATIC_EASE -> transitionBase
+        EasingCurve.SLOW_IN_FAST_OUT -> rawT * rawT * rawT
+        EasingCurve.FAST_IN_SLOW_OUT -> 1f - (1f - rawT).pow(3)
+        EasingCurve.LINEAR -> rawT
+    }
 
     private fun easeInOutCubic(t: Float): Float =
         if (t < 0.5f) 4f * t * t * t else 1f - (-2f * t + 2f).pow(3) / 2f

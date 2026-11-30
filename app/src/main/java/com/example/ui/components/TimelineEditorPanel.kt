@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,14 +51,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.AnimationScene
+import com.example.model.EasingCurve
 import com.example.model.MapStyle
 import com.example.model.MarkerStyle
 import com.example.model.RouteStyle
 import com.example.model.SceneType
 import com.example.model.TransitionStyle
+import com.example.model.VehicleType
 import com.example.model.VideoProject
 import com.example.model.formatDurationHms
 import com.example.ui.theme.BeatCoral
@@ -433,6 +440,52 @@ fun TimelineEditorPanel(
                             colors = SliderDefaults.colors(thumbColor = RouteAmber, activeTrackColor = RouteAmber)
                         )
 
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("3D Camera Tilt (থ্রিডি অ্যাঙ্গেল)", style = MaterialTheme.typography.bodyMedium)
+                            Text("${selectedScene.tiltDegrees.toInt()}°", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+                        }
+                        Slider(
+                            value = selectedScene.tiltDegrees.coerceIn(0f, 55f),
+                            onValueChange = { onUpdateScene(selectedScene.copy(tiltDegrees = it)) },
+                            valueRange = 0f..55f,
+                            colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan)
+                        )
+
+                        Text("Route Vehicle (গাড়ি / বিমান / জাহাজ)", style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            VehicleType.entries.forEach { vType ->
+                                FilterChip(
+                                    selected = selectedScene.vehicleType == vType,
+                                    onClick = { onUpdateScene(selectedScene.copy(vehicleType = vType)) },
+                                    label = { Text("${vType.displayName} (${vType.bengaliName})") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = RouteAmber,
+                                        selectedLabelColor = StudioObsidian
+                                    )
+                                )
+                            }
+                        }
+
+                        Text("Speed Curve (গতির ছন্দ)", style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EasingCurve.entries.forEach { curve ->
+                                FilterChip(
+                                    selected = selectedScene.easingCurve == curve,
+                                    onClick = { onUpdateScene(selectedScene.copy(easingCurve = curve)) },
+                                    label = { Text(curve.displayName) }
+                                )
+                            }
+                        }
+
                         Text("Transition Curve", style = MaterialTheme.typography.bodyMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -460,6 +513,65 @@ fun TimelineEditorPanel(
                                 )
                             }
                         }
+
+                        HudToggleRow(
+                            label = "Show Route Distance Badge (km)",
+                            checked = selectedScene.showCalloutDistance,
+                            onToggle = {
+                                onUpdateScene(selectedScene.copy(showCalloutDistance = !selectedScene.showCalloutDistance))
+                            }
+                        )
+
+                        Text("Border / Underline Ink Color (আন্ডারলাইন রঙ)", style = MaterialTheme.typography.bodyMedium)
+                        val inkOptions = listOf(
+                            null to "Auto",
+                            0xFFFF3B30.toInt() to "লাল",
+                            0xFF2979FF.toInt() to "নীল",
+                            0xFF00E676.toInt() to "সবুজ",
+                            0xFFFFD600.toInt() to "হলুদ",
+                            0xFFFF4081.toInt() to "গোলাপি",
+                            0xFFFF9100.toInt() to "কমলা",
+                            0xFFFFFFFF.toInt() to "সাদা"
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            inkOptions.forEach { (hex, label) ->
+                                val isSel = selectedScene.borderColorHex == hex
+                                FilterChip(
+                                    selected = isSel,
+                                    onClick = { onUpdateScene(selectedScene.copy(borderColorHex = hex)) },
+                                    leadingIcon = if (hex != null) {
+                                        {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(hex))
+                                            )
+                                        }
+                                    } else null,
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+
+                        HudToggleRow(
+                            label = "Slow Animated Border Draw (আস্তে আঁকবে)",
+                            checked = selectedScene.borderDrawSpeedSlow,
+                            onToggle = {
+                                onUpdateScene(selectedScene.copy(borderDrawSpeedSlow = !selectedScene.borderDrawSpeedSlow))
+                            }
+                        )
+
+                        HudToggleRow(
+                            label = "Rise From Country Map (ম্যাপ থেকে উঠে হাঁটবে)",
+                            checked = selectedScene.emergeOriginFromMap,
+                            onToggle = {
+                                onUpdateScene(selectedScene.copy(emergeOriginFromMap = !selectedScene.emergeOriginFromMap))
+                            }
+                        )
                     }
                 }
             }

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircleOutline
@@ -56,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.PlaceEntry
 import com.example.data.WorldPlaces
+import com.example.engine.AdaptivePreferenceEngine
 import com.example.model.ExportResolution
 import com.example.model.ExportUiState
 import com.example.model.MapStyle
@@ -74,6 +77,7 @@ import com.example.ui.theme.TelemetryCyan
 @Composable
 fun PlaceSearchSheet(
     asCountryHighlight: Boolean,
+    extraPlaces: List<PlaceEntry> = emptyList(),
     onDismiss: () -> Unit,
     onSelectPlace: (PlaceEntry) -> Unit,
     onAddCustomCoordinate: (name: String, lat: Double, lon: Double) -> Unit
@@ -84,8 +88,8 @@ fun PlaceSearchSheet(
     var customName by remember { mutableStateOf("") }
     var showCustomCoord by remember { mutableStateOf(false) }
 
-    val results = remember(query, asCountryHighlight) {
-        val base = WorldPlaces.searchPlaces(query, limit = 40)
+    val results = remember(query, asCountryHighlight, extraPlaces) {
+        val base = WorldPlaces.searchPlaces(query, limit = 40, extraPlaces = extraPlaces)
         if (asCountryHighlight && query.isBlank()) {
             base.filter { it.category == "Country" } + base.filter { it.category != "Country" }
         } else {
@@ -317,6 +321,18 @@ fun ExportProgressDialog(
                             style = MaterialTheme.typography.labelMedium,
                             color = TelemetryCyan
                         )
+                        Surface(
+                            color = StudioSurfaceElevated,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, StrokeSubtle)
+                        ) {
+                            Text(
+                                text = "Background Export Active: আপনি অ্যাপ মিনিমাইজ করলেও নোটিফিকেশনে ভিডিও রেন্ডার হতে থাকবে।",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = GpsEmerald,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
                     }
                 }
                 is ExportUiState.Success -> {
@@ -494,3 +510,280 @@ fun ProjectsSheet(
         }
     }
 }
+
+@Composable
+fun TeachPlaceDialog(
+    learnedPlaces: List<PlaceEntry>,
+    learnedRules: List<AdaptivePreferenceEngine.LearnedRule>,
+    initialLat: Double,
+    initialLon: Double,
+    onDismiss: () -> Unit,
+    onTeachPlace: (nameEn: String, nameBn: String, aliasesCsv: String, lat: Double, lon: Double) -> Unit,
+    onDeletePlace: (String) -> Unit,
+    onTeachRule: (phrase: String, intentTag: String) -> Unit,
+    onDeleteRule: (String) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var nameEn by remember { mutableStateOf("") }
+    var nameBn by remember { mutableStateOf("") }
+    var aliases by remember { mutableStateOf("") }
+    var latText by remember { mutableStateOf("%.5f".format(initialLat)) }
+    var lonText by remember { mutableStateOf("%.5f".format(initialLon)) }
+
+    var rulePhrase by remember { mutableStateOf("") }
+    var selectedIntentTag by remember { mutableStateOf("COLOR_RED") }
+
+    val intentOptions = remember {
+        listOf(
+            "COLOR_RED" to "লাল রঙ (Red)",
+            "COLOR_BLUE" to "নীল রঙ (Blue)",
+            "COLOR_GREEN" to "সবুজ রঙ (Green)",
+            "COLOR_YELLOW" to "হলুদ রঙ (Yellow)",
+            "COLOR_PINK" to "গোলাপি রঙ (Pink)",
+            "COLOR_ORANGE" to "কমলা রঙ (Orange)",
+            "COLOR_PURPLE" to "বেগুনি রঙ (Purple)",
+            "COLOR_WHITE" to "সাদা রঙ (White)",
+            "DRAW_COUNTRY" to "দেশ আঁকো/আন্ডারলাইন",
+            "DRAW_SLOW" to "আস্তে আঁকো (Slow)",
+            "COMPARE_BOTH" to "দুটো একসাথে দেখাও",
+            "VEHICLE_AIRPLANE" to "বিমান (Airplane)",
+            "VEHICLE_CAR" to "গাড়ি (Car)",
+            "VEHICLE_SHIP" to "জাহাজ (Ship)",
+            "VEHICLE_TRAIN" to "ট্রেন (Train)",
+            "VEHICLE_DRONE" to "ড্রোন (Drone)",
+            "VEHICLE_ARMY" to "সেনাবাহিনী (Army Squad)",
+            "VEHICLE_PEOPLE" to "মানুষজন / দলবল (People)",
+            "EMERGE_FROM_MAP" to "ম্যাপ থেকে উঠে হাঁটবে",
+            "DUAL_PREPARATION_CAM" to "দুজনের প্রস্তুতি একসাথে দেখাও",
+            "BLANK_PAUSE" to "কিছু দেখাবে না (Pause)"
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioSurface,
+        title = { Text("Train GeoMotion Brain (অ্যাপকে শেখান)", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        label = { Text("Place / Alias (স্থান)") },
+                        modifier = Modifier.weight(1f).testTag("teach_tab_place")
+                    )
+                    FilterChip(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        label = { Text("Command / Color (নিয়ম)") },
+                        modifier = Modifier.weight(1f).testTag("teach_tab_rule")
+                    )
+                }
+
+                if (selectedTab == 0) {
+                    Text(
+                        text = "নতুন গ্রাম, বাজার, দর্শনীয় স্থান বা নিজের পছন্দের ডাকনাম/বানান শেখালে অ্যাপ অফলাইনেই চিরদিনের জন্য মনে রাখবে।",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = nameEn,
+                        onValueChange = { nameEn = it },
+                        label = { Text("English Name (যেমন: My Village)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("teach_place_en_input")
+                    )
+                    OutlinedTextField(
+                        value = nameBn,
+                        onValueChange = { nameBn = it },
+                        label = { Text("বাংলা নাম (যেমন: আমার গ্রাম)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("teach_place_bn_input")
+                    )
+                    OutlinedTextField(
+                        value = aliases,
+                        onValueChange = { aliases = it },
+                        label = { Text("Aliases / বানান (কমা দিয়ে, যেমন: gram, বাড়ি)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("teach_place_aliases_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = latText,
+                            onValueChange = { latText = it },
+                            label = { Text("Latitude") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = lonText,
+                            onValueChange = { lonText = it },
+                            label = { Text("Longitude") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (learnedPlaces.isNotEmpty()) {
+                        HorizontalDivider(color = StrokeSubtle)
+                        Text(
+                            text = "শেখানো স্থানসমূহ (${learnedPlaces.size}):",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TelemetryCyan
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 120.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(learnedPlaces) { item ->
+                                Surface(
+                                    color = StudioObsidian,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("${item.nameEn} (${item.nameBn})", style = MaterialTheme.typography.labelMedium)
+                                            if (item.aliases.isNotEmpty()) {
+                                                Text(
+                                                    text = item.aliases.joinToString(", "),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { onDeletePlace(item.nameEn) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Default.DeleteOutline, "Delete taught place", tint = BeatCoral, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "নিজের মুখের যেকোনো শব্দ বা আঞ্চলিক ভাষা শেখান (যেমন: 'টকটকে লাল' -> লাল রঙ, 'দুটি একসাথে' -> দুটো একসাথে দেখাও)।",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = rulePhrase,
+                        onValueChange = { rulePhrase = it },
+                        label = { Text("Command / Word (যেমন: টকটকে লাল)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("teach_rule_phrase_input")
+                    )
+                    Text(
+                        text = "এই কথা বললে অ্যাপ কী বুঝবে? (Select Action)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TelemetryCyan
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        intentOptions.forEach { (tag, label) ->
+                            FilterChip(
+                                selected = selectedIntentTag == tag,
+                                onClick = { selectedIntentTag = tag },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    if (learnedRules.isNotEmpty()) {
+                        HorizontalDivider(color = StrokeSubtle)
+                        Text(
+                            text = "শেখানো নিয়মসমূহ (${learnedRules.size}):",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = GpsEmerald
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 130.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(learnedRules) { rule ->
+                                val tagLabel = intentOptions.firstOrNull { it.first == rule.intentTag }?.second ?: rule.intentTag
+                                Surface(
+                                    color = StudioObsidian,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("\"${rule.phrase}\"", style = MaterialTheme.typography.labelMedium)
+                                            Text(
+                                                text = "-> $tagLabel",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TelemetryCyan
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteRule(rule.phrase) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Default.DeleteOutline, "Delete taught rule", tint = BeatCoral, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (selectedTab == 0) {
+                        val lat = latText.toDoubleOrNull() ?: initialLat
+                        val lon = lonText.toDoubleOrNull() ?: initialLon
+                        if (nameEn.isNotBlank() || nameBn.isNotBlank()) {
+                            onTeachPlace(
+                                nameEn.ifBlank { nameBn },
+                                nameBn.ifBlank { nameEn },
+                                aliases,
+                                lat,
+                                lon
+                            )
+                            onDismiss()
+                        }
+                    } else {
+                        if (rulePhrase.isNotBlank()) {
+                            onTeachRule(rulePhrase, selectedIntentTag)
+                            rulePhrase = ""
+                        }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = TelemetryCyan, contentColor = StudioObsidian),
+                modifier = Modifier.testTag("teach_save_button")
+            ) {
+                Text(if (selectedTab == 0) "Save & Teach" else "Add Rule (শেখান)")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+

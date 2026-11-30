@@ -8,11 +8,11 @@ import com.example.data.PlaceEntry
 import com.example.data.ProjectStorage
 import com.example.data.WorldAtlasData
 import com.example.data.WorldPlaces
+import com.example.engine.AdaptivePreferenceEngine
 import com.example.engine.AudioSyncEngine
 import com.example.engine.InAppDecisionEngine
 import com.example.engine.LocationTracker
 import com.example.engine.MapCanvasRenderer
-import com.example.engine.Mp4VideoExporter
 import com.example.engine.RealMapTileEngine
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
@@ -25,7 +25,7 @@ import com.example.model.RouteStyle
 import com.example.model.SceneType
 import com.example.model.TransitionStyle
 import com.example.model.VideoProject
-import kotlinx.coroutines.CancellationException
+import com.example.service.ExportForegroundService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,10 +51,11 @@ enum class StudioTab(val label: String, val subLabel: String) {
 class GeoMotionViewModel(application: Application) : AndroidViewModel(application) {
 
     private val storage = ProjectStorage(application)
+    val adaptiveEngine = AdaptivePreferenceEngine(application)
+    val adaptiveMemory: StateFlow<AdaptivePreferenceEngine.AdaptiveMemorySnapshot> = adaptiveEngine.snapshot
     val tileEngine = RealMapTileEngine(application)
     val audioEngine = AudioSyncEngine(application)
     val locationTracker = LocationTracker(application)
-    private val exporter = Mp4VideoExporter(application, tileEngine)
     val renderer = MapCanvasRenderer(tileEngine)
 
     private val _project = MutableStateFlow(VideoProject())
@@ -87,14 +88,15 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     private val _audioBusy = MutableStateFlow(false)
     val audioBusy: StateFlow<Boolean> = _audioBusy.asStateFlow()
 
-    private val _exportState = MutableStateFlow<ExportUiState>(ExportUiState.Idle)
-    val exportState: StateFlow<ExportUiState> = _exportState.asStateFlow()
+    val exportState: StateFlow<ExportUiState> = ExportForegroundService.exportState
 
     private val _statusToast = MutableStateFlow<String?>(null)
     val statusToast: StateFlow<String?> = _statusToast.asStateFlow()
 
+    private val _stepByStepMode = MutableStateFlow(false)
+    val stepByStepMode: StateFlow<Boolean> = _stepByStepMode.asStateFlow()
+
     private var playbackJob: Job? = null
-    private var exportJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -197,25 +199,40 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         _statusToast.value = null
     }
 
+    fun toggleStepByStepMode() {
+        _stepByStepMode.value = !_stepByStepMode.value
+    }
+
     fun generateFromPrompt(input: String = _promptText.value) {
         val text = input.trim()
         if (text.isEmpty()) {
-            _statusToast.value = "লিখুন বা ভয়েস দিন (যেমন: প্রথমে বাংলাদেশ ৫ মিনিট ২ সেকেন্ড তারপর ২ সেকেন্ড কিছু দেখাবে না)"
+            _statusToast.value = "লিখুন বা ভয়েস দিন (যেমন: জাপান লাল কালি দিয়ে আঁকো ১০ সেকেন্ড)"
             return
         }
         _promptText.value = text
         pausePlayback()
         _manualCamera.value = null
 
+        val prevCount = _project.value.scenes.size
         val result = InAppDecisionEngine.analyzeAndBuildProject(
             rawPrompt = text,
             currentProject = _project.value,
-            audioTrack = _project.value.audioTrack
+            audioTrack = _project.value.audioTrack,
+            learnedMemory = adaptiveEngine.snapshot.value,
+            appendMode = _stepByStepMode.value
         )
         _project.value = result.project
         _decisionReport.value = result.report
-        _selectedSceneId.value = result.project.scenes.firstOrNull()?.id
-        _currentTimeMs.value = 0L
+        val targetSceneIdx = if (result.project.scenes.size > prevCount && prevCount > 0) {
+            prevCount
+        } else {
+            0
+        }
+        _selectedSceneId.value = result.project.scenes.getOrNull(targetSceneIdx)?.id
+        _currentTimeMs.value = if (targetSceneIdx > 0) {
+            result.project.sceneStartTimeMs(targetSceneIdx)
+        } else 0L
+        adaptiveEngine.recordGenerationRun()
         audioEngine.prepareAudio(result.project.audioTrack)
         persistCurrentProject()
         startPlayback()
@@ -292,17 +309,86 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     fun dropPinAtCurrentManualCamera(label: String? = null) {
         val cam = _manualCamera.value ?: renderer.computeCameraAt(_project.value, _currentTimeMs.value)
         val name = label?.takeIf { it.isNotBlank() } ?: "Custom Pin (${_project.value.scenes.size + 1})"
-        addCoordinateScene(name, "Custom Map Point", cam.lat, cam.lon, cam.zoom)
+        addCoordinateScene(name, "Custom Map Point", cam.lat, cam.lon, cam.zoom, cam.tiltDegrees)
         _manualCamera.value = null
     }
 
+    fun currentCameraCoordinates(): Pair<Double, Double> {
+        val cam = _manualCamera.value ?: renderer.computeCameraAt(_project.value, _currentTimeMs.value)
+        return cam.lat to cam.lon
+    }
+
+    fun teachCustomPlace(
+        nameEn: String,
+        nameBn: String,
+        aliasesCsv: String,
+        lat: Double,
+        lon: Double
+    ) {
+        adaptiveEngine.teachCustomPlace(
+            nameEn = nameEn,
+            nameBn = nameBn,
+            aliasesCsv = aliasesCsv,
+            lat = lat,
+            lon = lon,
+            defaultZoom = 12.5f
+        )
+        _statusToast.value = "শেখানো হয়েছে: $nameEn (${nameBn.ifBlank { nameEn }}) — এখন প্রম্পট বা সার্চে কাজ করবে!"
+    }
+
+    fun deleteLearnedPlace(nameEn: String) {
+        adaptiveEngine.deleteLearnedPlace(nameEn)
+    }
+
+    fun teachCustomRule(phrase: String, intentTag: String) {
+        adaptiveEngine.teachCustomRule(phrase, intentTag)
+        _statusToast.value = "নতুন নিয়ম শেখানো হয়েছে: \"$phrase\""
+    }
+
+    fun deleteLearnedRule(phrase: String) {
+        adaptiveEngine.deleteLearnedRule(phrase)
+    }
+
+    fun exportBrainToUri(uri: Uri) {
+        runCatching {
+            val json = adaptiveEngine.exportMemoryJson()
+            getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+            }
+            _statusToast.value = "Brain Backup সেভ করা হয়েছে! যেকোনো ফোনে Import করতে পারবেন।"
+        }.onFailure {
+            _statusToast.value = "Brain export failed: ${it.localizedMessage}"
+        }
+    }
+
+    fun importBrainFromUri(uri: Uri) {
+        runCatching {
+            val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                input.bufferedReader().readText()
+            } ?: ""
+            if (adaptiveEngine.importMemoryJson(text)) {
+                _statusToast.value = "Brain Backup সফলভাবে লোড হয়েছে!"
+            } else {
+                _statusToast.value = "ফাইলটি সঠিক Brain JSON নয়।"
+            }
+        }.onFailure {
+            _statusToast.value = "Brain import failed: ${it.localizedMessage}"
+        }
+    }
+
+    fun clearLearnedMemory() {
+        adaptiveEngine.clearAllMemory()
+        _statusToast.value = "Smart Brain Memory রিসেট করা হয়েছে।"
+    }
+
     fun addPlaceScene(place: PlaceEntry, asCountryHighlight: Boolean = false) {
-        val isCountry = asCountryHighlight || (place.category == "Country" && WorldAtlasData.countryHighlights.containsKey(place.nameEn))
+        val isCountry = asCountryHighlight || (place.category == "Country" && WorldAtlasData.findCountryHighlight(place.nameEn) != null)
         val sceneType = when {
             isCountry -> SceneType.COUNTRY_HIGHLIGHT
             _project.value.scenes.isEmpty() -> SceneType.FLY_TO_PLACE
             else -> SceneType.ROUTE_JOURNEY
         }
+        val mem = adaptiveEngine.snapshot.value
         addSceneInternal(
             AnimationScene(
                 sceneType = sceneType,
@@ -311,6 +397,9 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 lat = place.lat,
                 lon = place.lon,
                 zoom = place.defaultZoom,
+                tiltDegrees = mem.preferredTiltDegrees,
+                easingCurve = mem.preferredEasing,
+                vehicleType = mem.preferredVehicle,
                 durationMs = 4_000L,
                 transitionMs = 1_500L,
                 highlightCountry = if (isCountry) place.nameEn else null,
@@ -324,7 +413,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         subtitle: String,
         lat: Double,
         lon: Double,
-        zoom: Float = 12f
+        zoom: Float = 12f,
+        tiltDegrees: Float = adaptiveEngine.snapshot.value.preferredTiltDegrees
     ) {
         addSceneInternal(
             AnimationScene(
@@ -334,6 +424,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 lat = lat,
                 lon = lon,
                 zoom = zoom,
+                tiltDegrees = tiltDegrees,
                 durationMs = 4_000L,
                 transitionMs = 1_500L,
                 accentColorHex = _project.value.mapStyle.accentHex
@@ -413,6 +504,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
         val list = current.scenes.map { if (it.id == clean.id) clean else it }
         _project.value = current.copy(scenes = list, lastModifiedMs = System.currentTimeMillis())
+        adaptiveEngine.recordSceneEditLearning(clean)
         persistCurrentProject()
     }
 
@@ -470,6 +562,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
             scenes = updatedScenes,
             lastModifiedMs = System.currentTimeMillis()
         )
+        adaptiveEngine.recordStylePreference(style)
         persistCurrentProject()
     }
 
@@ -618,38 +711,20 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun exportMp4(fps: Int = 24, resolution: ExportResolution = ExportResolution.HD_720P) {
-        if (_exportState.value is ExportUiState.Exporting) return
+        if (exportState.value is ExportUiState.Exporting) return
         pausePlayback()
         _manualCamera.value = null
-        exportJob = viewModelScope.launch {
-            _exportState.value = ExportUiState.Exporting(0.01f, "Preparing real map tile cache...")
-            try {
-                val out = exporter.exportProjectToMp4(_project.value, fps, resolution) { progress, stage ->
-                    _exportState.value = ExportUiState.Exporting(progress, stage)
-                }
-                _exportState.value = ExportUiState.Success(
-                    filePath = out.cacheFilePath,
-                    mediaUriString = out.shareUri.toString(),
-                    fileSizeMb = out.fileSizeMb,
-                    durationMs = out.durationMs
-                )
-            } catch (_: CancellationException) {
-                _exportState.value = ExportUiState.Idle
-                _statusToast.value = "Video export cancelled."
-            } catch (e: Exception) {
-                _exportState.value = ExportUiState.Error(e.localizedMessage ?: "Video export failed.")
-            }
-        }
+        persistCurrentProject()
+        ExportForegroundService.startExport(getApplication(), _project.value, fps, resolution)
     }
 
     fun cancelExport() {
-        exportJob?.cancel()
-        exportJob = null
-        _exportState.value = ExportUiState.Idle
+        ExportForegroundService.cancelExport(getApplication())
+        _statusToast.value = "Video export cancelled."
     }
 
     fun dismissExportDialog() {
-        _exportState.value = ExportUiState.Idle
+        ExportForegroundService.dismissState()
     }
 
     fun loadProject(project: VideoProject) {
@@ -672,7 +747,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         val stops = placeNames.mapNotNull { name -> WorldPlaces.allPlaces.firstOrNull { it.nameEn == name } }
         val perSceneMs = ((totalSec * 1000L) / stops.size.coerceAtLeast(1)).coerceAtLeast(1_000L)
         val scenes = stops.mapIndexed { idx, p ->
-            val isCountry = p.category == "Country" && WorldAtlasData.countryHighlights.containsKey(p.nameEn)
+            val isCountry = p.category == "Country" && WorldAtlasData.findCountryHighlight(p.nameEn) != null
             AnimationScene(
                 sceneType = when {
                     isCountry -> SceneType.COUNTRY_HIGHLIGHT

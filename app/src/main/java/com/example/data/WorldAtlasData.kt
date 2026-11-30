@@ -16,6 +16,15 @@ object WorldAtlasData {
         val points: FloatArray
     )
 
+    fun findCountryHighlight(name: String?): FloatArray? {
+        if (name.isNullOrBlank()) return null
+        val trimmed = name.trim()
+        countryHighlights[trimmed]?.let { return it }
+        val key = countryHighlights.keys.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+        if (key != null) return countryHighlights[key]
+        return WorldCountryBorders.find(trimmed)
+    }
+
     val countryHighlights: Map<String, FloatArray> by lazy {
         mapOf(
             "Bangladesh" to floatArrayOf(
@@ -31,10 +40,82 @@ object WorldAtlasData {
                 84.5f, 19.0f, 80.3f, 13.0f, 77.5f, 8.1f, 74.5f, 15.0f, 72.8f, 19.0f,
                 69.0f, 22.5f
             ),
+            "Pakistan" to floatArrayOf(
+                61.5f, 25.2f, 62.5f, 29.0f, 66.5f, 31.2f, 70.0f, 34.0f, 74.5f, 36.8f,
+                77.5f, 35.4f, 74.5f, 32.5f, 70.5f, 27.0f, 68.2f, 23.7f, 66.5f, 24.8f
+            ),
+            "Nepal" to floatArrayOf(
+                80.1f, 28.8f, 81.5f, 30.2f, 84.5f, 29.0f, 88.1f, 27.8f, 88.0f, 26.4f,
+                84.5f, 27.4f, 81.0f, 28.0f
+            ),
+            "Bhutan" to floatArrayOf(
+                88.8f, 27.2f, 89.5f, 28.1f, 91.6f, 27.9f, 92.1f, 27.0f, 90.2f, 26.7f, 88.9f, 26.8f
+            ),
+            "Sri Lanka" to floatArrayOf(
+                79.8f, 9.7f, 81.8f, 7.8f, 81.2f, 6.1f, 79.7f, 7.2f
+            ),
+            "Myanmar" to floatArrayOf(
+                92.3f, 21.0f, 93.2f, 24.0f, 97.5f, 28.2f, 99.5f, 24.0f, 100.8f, 20.5f,
+                98.5f, 15.0f, 98.2f, 10.2f, 96.5f, 16.2f, 94.2f, 16.5f
+            ),
+            "China" to floatArrayOf(
+                74.0f, 39.5f, 80.0f, 45.0f, 90.0f, 48.0f, 105.0f, 42.0f, 121.0f, 53.0f,
+                134.5f, 48.0f, 129.0f, 42.0f, 122.0f, 37.0f, 121.5f, 31.0f, 118.0f, 24.5f,
+                108.5f, 21.5f, 98.0f, 24.0f, 88.0f, 27.8f, 78.5f, 34.5f
+            ),
+            "Japan" to floatArrayOf(
+                130.5f, 31.5f, 132.0f, 33.5f, 135.5f, 34.5f, 139.8f, 35.5f, 141.5f, 39.0f,
+                145.0f, 43.5f, 141.5f, 45.0f, 139.5f, 41.0f, 136.5f, 37.0f, 132.5f, 34.5f
+            ),
+            "South Korea" to floatArrayOf(
+                126.2f, 37.9f, 128.4f, 38.6f, 129.5f, 36.0f, 129.0f, 35.1f, 126.3f, 34.6f
+            ),
+            "Thailand" to floatArrayOf(
+                98.0f, 19.5f, 101.0f, 19.5f, 105.5f, 15.2f, 102.5f, 12.2f, 100.3f, 13.5f,
+                99.5f, 9.0f, 101.8f, 6.2f, 98.5f, 8.0f, 98.8f, 14.5f
+            ),
+            "Malaysia" to floatArrayOf(
+                100.2f, 6.4f, 102.2f, 6.2f, 104.3f, 2.2f, 103.5f, 1.4f, 101.2f, 3.0f, 100.1f, 5.2f
+            ),
+            "Indonesia" to floatArrayOf(
+                95.3f, 5.5f, 105.5f, -5.8f, 114.5f, -8.5f, 118.0f, -2.5f, 127.0f, -1.5f,
+                140.8f, -2.6f, 140.8f, -8.5f, 115.0f, -8.8f, 105.0f, -6.5f, 98.5f, 1.5f
+            ),
+            "Vietnam" to floatArrayOf(
+                102.5f, 22.5f, 107.8f, 21.5f, 109.3f, 13.0f, 106.8f, 10.5f, 104.8f, 8.6f,
+                105.8f, 16.5f, 104.5f, 20.5f
+            ),
             "Saudi Arabia" to floatArrayOf(
                 34.9f, 29.3f, 39.0f, 31.8f, 44.5f, 29.2f, 50.0f, 28.5f, 51.5f, 24.2f,
                 55.5f, 22.5f, 52.0f, 18.8f, 43.3f, 16.5f, 41.0f, 18.5f, 39.0f, 21.5f,
                 36.0f, 26.5f
+            ),
+            "UAE" to floatArrayOf(
+                51.6f, 24.1f, 54.4f, 24.5f, 56.3f, 25.6f, 56.2f, 24.2f, 55.2f, 22.8f, 52.5f, 23.0f
+            ),
+            "Qatar" to floatArrayOf(
+                50.75f, 25.8f, 51.25f, 26.15f, 51.6f, 25.3f, 51.3f, 24.55f, 50.8f, 24.75f
+            ),
+            "Oman" to floatArrayOf(
+                55.2f, 24.2f, 59.8f, 22.5f, 57.5f, 19.0f, 53.0f, 16.7f, 52.0f, 19.0f, 55.5f, 22.4f
+            ),
+            "Iran" to floatArrayOf(
+                44.2f, 39.5f, 48.5f, 38.5f, 54.0f, 37.0f, 61.0f, 36.5f, 61.5f, 25.3f,
+                56.5f, 27.1f, 50.2f, 30.0f, 46.0f, 33.5f
+            ),
+            "Turkey" to floatArrayOf(
+                26.5f, 40.5f, 36.0f, 41.5f, 44.5f, 39.8f, 44.0f, 37.2f, 36.2f, 36.2f,
+                29.0f, 36.6f, 27.0f, 38.5f
+            ),
+            "Egypt" to floatArrayOf(
+                25.0f, 31.5f, 34.2f, 31.2f, 35.5f, 27.5f, 36.8f, 22.0f, 25.0f, 22.0f
+            ),
+            "Morocco" to floatArrayOf(
+                -5.8f, 35.8f, -1.8f, 35.0f, -1.2f, 32.0f, -8.5f, 27.8f, -13.0f, 27.5f, -9.6f, 30.4f, -7.6f, 33.6f
+            ),
+            "South Africa" to floatArrayOf(
+                16.5f, -28.6f, 22.0f, -24.5f, 31.2f, -22.2f, 32.8f, -26.8f, 28.0f, -33.0f,
+                20.0f, -34.8f, 18.3f, -34.0f, 17.0f, -30.5f
             ),
             "United Kingdom" to floatArrayOf(
                 -5.5f, 50.1f, -1.5f, 50.8f, 1.7f, 52.5f, -1.0f, 54.5f, -2.0f, 57.6f,
@@ -44,25 +125,50 @@ object WorldAtlasData {
                 -4.5f, 48.4f, 2.0f, 51.0f, 7.8f, 49.0f, 7.2f, 44.0f, 3.0f, 42.5f,
                 -1.8f, 43.4f, -1.2f, 46.5f
             ),
-            "Japan" to floatArrayOf(
-                130.5f, 31.5f, 132.0f, 33.5f, 135.5f, 34.5f, 139.8f, 35.5f, 141.5f, 39.0f,
-                145.0f, 43.5f, 141.5f, 45.0f, 139.5f, 41.0f, 136.5f, 37.0f, 132.5f, 34.5f
+            "Germany" to floatArrayOf(
+                6.0f, 51.0f, 8.6f, 54.8f, 14.2f, 53.8f, 14.8f, 50.9f, 13.0f, 47.6f,
+                7.6f, 47.6f, 6.2f, 49.5f
             ),
-            "Turkey" to floatArrayOf(
-                26.5f, 40.5f, 36.0f, 41.5f, 44.5f, 39.8f, 44.0f, 37.2f, 36.2f, 36.2f,
-                29.0f, 36.6f, 27.0f, 38.5f
+            "Italy" to floatArrayOf(
+                7.0f, 45.8f, 13.7f, 46.5f, 13.8f, 44.0f, 18.4f, 40.1f, 15.8f, 38.0f,
+                12.5f, 41.5f, 9.5f, 44.2f
             ),
-            "Egypt" to floatArrayOf(
-                25.0f, 31.5f, 34.2f, 31.2f, 35.5f, 27.5f, 36.8f, 22.0f, 25.0f, 22.0f
+            "Spain" to floatArrayOf(
+                -9.2f, 43.0f, -1.8f, 43.4f, 3.2f, 42.3f, -0.5f, 38.0f, -5.6f, 36.0f, -7.4f, 37.2f, -7.2f, 41.8f
+            ),
+            "Switzerland" to floatArrayOf(
+                6.0f, 46.2f, 7.5f, 47.6f, 10.4f, 46.9f, 10.1f, 46.2f, 7.8f, 45.9f
+            ),
+            "Greece" to floatArrayOf(
+                20.0f, 39.8f, 26.2f, 41.5f, 24.5f, 38.0f, 22.8f, 36.5f, 21.3f, 37.6f
+            ),
+            "Russia" to floatArrayOf(
+                29.0f, 60.0f, 45.0f, 67.0f, 75.0f, 73.0f, 105.0f, 77.0f, 140.0f, 72.0f,
+                178.0f, 66.0f, 160.0f, 59.0f, 135.0f, 44.0f, 115.0f, 50.0f, 80.0f, 54.0f,
+                50.0f, 51.0f, 38.0f, 47.0f, 32.0f, 54.0f
+            ),
+            "Ukraine" to floatArrayOf(
+                22.2f, 48.2f, 24.0f, 51.5f, 33.0f, 52.3f, 40.1f, 49.5f, 36.5f, 45.0f, 30.0f, 46.0f
             ),
             "United States" to floatArrayOf(
                 -124.5f, 48.4f, -95.0f, 49.0f, -83.0f, 46.0f, -67.0f, 45.0f, -70.0f, 41.8f,
                 -75.5f, 36.0f, -80.5f, 25.2f, -83.0f, 29.5f, -97.2f, 26.0f, -106.5f, 31.8f,
                 -117.1f, 32.5f, -122.5f, 37.8f, -124.5f, 42.0f
             ),
+            "Canada" to floatArrayOf(
+                -141.0f, 69.5f, -120.0f, 70.0f, -95.0f, 74.0f, -64.0f, 60.0f, -55.6f, 52.0f,
+                -67.0f, 45.0f, -83.0f, 46.0f, -95.0f, 49.0f, -123.0f, 49.0f, -133.0f, 55.0f, -141.0f, 60.2f
+            ),
+            "Brazil" to floatArrayOf(
+                -73.0f, -7.5f, -60.0f, 4.5f, -50.0f, 1.5f, -35.0f, -6.0f, -38.5f, -14.0f,
+                -41.0f, -22.0f, -53.5f, -33.5f, -58.0f, -27.5f, -65.0f, -15.0f
+            ),
             "Australia" to floatArrayOf(
                 114.0f, -22.0f, 122.0f, -17.0f, 130.5f, -12.0f, 136.5f, -12.5f, 142.5f, -10.8f,
                 153.5f, -27.5f, 150.0f, -37.5f, 138.0f, -35.5f, 124.0f, -33.5f, 115.0f, -34.2f
+            ),
+            "New Zealand" to floatArrayOf(
+                166.5f, -46.2f, 173.5f, -41.5f, 178.5f, -37.5f, 174.5f, -34.5f, 172.0f, -41.0f, 167.0f, -45.0f
             )
         )
     }

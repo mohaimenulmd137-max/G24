@@ -129,6 +129,42 @@ enum class RouteStyle(val displayName: String) {
     NONE("No Route")
 }
 
+enum class VehicleType(val displayName: String, val bengaliName: String) {
+    NONE("None", "কোনোটি নয়"),
+    AIRPLANE("Airplane", "বিমান"),
+    CAR("Car", "গাড়ি"),
+    SHIP("Ship", "জাহাজ"),
+    TRAIN("Train", "ট্রেন"),
+    DRONE("Drone", "ড্রোন"),
+    ARMY("Army Squad", "সেনাবাহিনী"),
+    PEOPLE("People Group", "দলবল / মানুষ")
+}
+
+enum class EasingCurve(val displayName: String) {
+    CINEMATIC_EASE("Cinematic Smooth"),
+    SLOW_IN_FAST_OUT("Slow-In Boost"),
+    FAST_IN_SLOW_OUT("Soft Landing"),
+    LINEAR("Constant Speed")
+}
+
+data class HighlightedCountryLayer(
+    val countryName: String,
+    val colorHex: Int
+)
+
+data class MarchingUnitLayer(
+    val originName: String,
+    val originLat: Double,
+    val originLon: Double,
+    val targetName: String,
+    val targetLat: Double,
+    val targetLon: Double,
+    val vehicleType: VehicleType = VehicleType.ARMY,
+    val colorHex: Int = 0xFFFF3B30.toInt(),
+    val unitCount: Int = 5,
+    val emergeFromMap: Boolean = true
+)
+
 data class AnimationScene(
     val id: String = UUID.randomUUID().toString(),
     val sceneType: SceneType = SceneType.FLY_TO_PLACE,
@@ -138,12 +174,21 @@ data class AnimationScene(
     val lon: Double,
     val zoom: Float = 9f,
     val bearing: Float = 0f,
+    val tiltDegrees: Float = 24f, // 0° flat 2D up to 55° 3D oblique horizon
     val durationMs: Long = 4_000L, // 1_000L (1s) up to 3_600_000L (60 min)
     val transitionMs: Long = 1_500L,
     val transition: TransitionStyle = TransitionStyle.CINEMATIC_ARC,
+    val easingCurve: EasingCurve = EasingCurve.CINEMATIC_EASE,
     val markerStyle: MarkerStyle = MarkerStyle.PULSE_PIN,
+    val vehicleType: VehicleType = VehicleType.AIRPLANE,
+    val showCalloutDistance: Boolean = true,
     val mapStyleOverride: MapStyle? = null,
     val highlightCountry: String? = null,
+    val borderColorHex: Int? = null,
+    val borderDrawSpeedSlow: Boolean = false,
+    val emergeOriginFromMap: Boolean = false,
+    val extraHighlightCountries: List<HighlightedCountryLayer> = emptyList(),
+    val dualMarchUnits: List<MarchingUnitLayer> = emptyList(),
     val accentColorHex: Int = 0xFF00E5FF.toInt()
 )
 

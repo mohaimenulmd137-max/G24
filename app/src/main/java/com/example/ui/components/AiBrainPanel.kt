@@ -21,19 +21,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -49,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.engine.AdaptivePreferenceEngine
 import com.example.model.DecisionReport
 import com.example.model.MapStyle
 import com.example.model.VideoProject
@@ -66,21 +73,28 @@ import com.example.ui.theme.TelemetryCyan
 fun AiBrainPanel(
     promptText: String,
     isListeningVoice: Boolean,
+    stepByStepMode: Boolean,
     project: VideoProject,
     decisionReport: DecisionReport?,
+    adaptiveMemory: AdaptivePreferenceEngine.AdaptiveMemorySnapshot,
     onPromptChange: (String) -> Unit,
+    onToggleStepByStep: () -> Unit,
     onGenerateClick: () -> Unit,
     onVoiceClick: () -> Unit,
     onQuickPromptClick: (String) -> Unit,
     onScaleDurationSeconds: (Int) -> Unit,
     onSelectMapStyle: (MapStyle) -> Unit,
+    onOpenTeachDialog: () -> Unit,
+    onExportBrain: () -> Unit,
+    onImportBrain: () -> Unit,
+    onClearMemory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val quickIdeas = listOf(
+        "ভারতের মানচিত্র দেখাও তারপর ভারতের মানচিত্র থেকে সেনাবাহিনী আমেরিকার দিকে হাঁটতে থাকবে তারপর আমেরিকার ম্যাপ দেখাও তারপর আমেরিকার থেকে সেনাবাহিনী উঠে হাঁটতে থাকবে তারপর দুজনের প্রস্তুতি ক্যামেরায় দেখাও",
+        "জাপান লাল কালি দিয়ে আস্তে আস্তে আঁকো ১০ সেকেন্ড তারপর আফগানিস্তান নীল ৩ সেকেন্ড তারপর এই দুটো মানচিত্র দেখাও তারপর জাপান থেকে আফগানিস্তান বিমান যাবে",
         "প্রথমে বাংলাদেশ ৫ মিনিট ২ সেকেন্ড তারপর ২ সেকেন্ড কিছু দেখাবে না তারপর ঢাকা থেকে দুবাই স্যাটেলাইট ১০ সেকেন্ড",
-        "ঢাকা থেকে কক্সবাজার ২০ সেকেন্ড স্যাটেলাইট বিট সিঙ্ক",
-        "Bangladesh then 2s blank then Tokyo to London 30s",
-        "সাজেক ভ্যালি অরবিট ১৫ সেকেন্ড তারপর সেন্ট মার্টিন ১০ সেকেন্ড"
+        "Bangladesh green 5s then India red 5s then show both 5s"
     )
 
     Column(
@@ -127,7 +141,7 @@ fun AiBrainPanel(
                     onValueChange = onPromptChange,
                     placeholder = {
                         Text(
-                            "যেমন: প্রথমে বাংলাদেশ ৫ মিনিট ২ সেকেন্ড তারপর ২ সেকেন্ড কিছু দেখাবে না তারপর দুবাই...",
+                            "যেমন: জাপান লাল কালি দিয়ে আঁকো ১০ সেকেন্ড তারপর আফগানিস্তান নীল ৩ সেকেন্ড তারপর এই দুটো দেখাও...",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },
@@ -143,6 +157,31 @@ fun AiBrainPanel(
                         .fillMaxWidth()
                         .testTag("ai_prompt_input")
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !stepByStepMode,
+                        onClick = { if (stepByStepMode) onToggleStepByStep() },
+                        label = { Text("New Video (নতুন)", style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = TelemetryCyan,
+                            selectedLabelColor = StudioObsidian
+                        )
+                    )
+                    FilterChip(
+                        selected = stepByStepMode,
+                        onClick = { if (!stepByStepMode) onToggleStepByStep() },
+                        label = { Text("Add Step-by-Step (ধাপে ধাপে যোগ)", style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = GpsEmerald,
+                            selectedLabelColor = StudioObsidian
+                        )
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -365,6 +404,102 @@ fun AiBrainPanel(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // On-Device Adaptive Learning & Teach GeoMotion Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = StudioSurface),
+            border = BorderStroke(1.dp, StrokeSubtle),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.School,
+                            contentDescription = "Smart Brain Memory",
+                            tint = GpsEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Smart Brain Memory (অটো-লার্নিং ও ট্রেনিং)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = GpsEmerald
+                        )
+                    }
+                    Text(
+                        text = "${adaptiveMemory.experienceCount} exp",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RouteAmber
+                    )
+                }
+
+                Text(
+                    text = "পছন্দের স্টাইল: ${adaptiveMemory.preferredStyle.bengaliName} • যানবাহন: ${adaptiveMemory.preferredVehicle.bengaliName} • 3D টিল্ট: ${adaptiveMemory.preferredTiltDegrees.toInt()}° • শেখানো স্থান: ${adaptiveMemory.learnedPlaces.size}টি • নিয়ম: ${adaptiveMemory.learnedRules.size}টি",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onOpenTeachDialog,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("teach_place_button")
+                    ) {
+                        Icon(Icons.Default.School, "Teach place or command rule", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Teach Place / Command (শেখান)", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    OutlinedButton(
+                        onClick = onClearMemory,
+                        border = BorderStroke(1.dp, StrokeSubtle),
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Icon(Icons.Default.RestartAlt, "Reset memory", tint = BeatCoral, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset", color = BeatCoral, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onExportBrain,
+                        border = BorderStroke(1.dp, StrokeSubtle),
+                        modifier = Modifier.weight(1f).height(40.dp)
+                    ) {
+                        Icon(Icons.Default.FileDownload, "Export brain backup", tint = TelemetryCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Backup Brain", style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    OutlinedButton(
+                        onClick = onImportBrain,
+                        border = BorderStroke(1.dp, StrokeSubtle),
+                        modifier = Modifier.weight(1f).height(40.dp)
+                    ) {
+                        Icon(Icons.Default.FileUpload, "Import brain backup", tint = GpsEmerald, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Load Brain", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

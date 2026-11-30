@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -65,7 +66,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.engine.AdaptivePreferenceEngine
 import com.example.model.AspectRatioPreset
+import com.example.model.ExportResolution
 import com.example.ui.components.AiBrainPanel
 import com.example.ui.components.AudioSyncPanel
 import com.example.ui.components.ExportOptionsDialog
@@ -74,6 +77,7 @@ import com.example.ui.components.LiveGpsPanel
 import com.example.ui.components.MapPreviewViewport
 import com.example.ui.components.PlaceSearchSheet
 import com.example.ui.components.ProjectsSheet
+import com.example.ui.components.TeachPlaceDialog
 import com.example.ui.components.TimelineEditorPanel
 import com.example.ui.theme.StrokeSubtle
 import com.example.ui.theme.StudioObsidian
@@ -104,6 +108,8 @@ fun GeoMotionStudioScreen(
     val decisionReport by viewModel.decisionReport.collectAsStateWithLifecycle()
     val audioBusy by viewModel.audioBusy.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
+    val adaptiveMemory by viewModel.adaptiveMemory.collectAsStateWithLifecycle()
+    val stepByStepMode by viewModel.stepByStepMode.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
     val tileVersion by viewModel.tileEngine.tileVersion.collectAsStateWithLifecycle()
 
@@ -116,6 +122,8 @@ fun GeoMotionStudioScreen(
     var searchAsCountryHighlight by remember { mutableStateOf(false) }
     var showProjectsSheet by remember { mutableStateOf(false) }
     var showExportOptions by remember { mutableStateOf(false) }
+    var showTeachDialog by remember { mutableStateOf(false) }
+    var pendingExportConfig by remember { mutableStateOf<Pair<Int, ExportResolution>?>(null) }
     var isListeningVoice by remember { mutableStateOf(false) }
 
     BackHandler(enabled = activeTab != StudioTab.AI_BRAIN) {
@@ -132,6 +140,18 @@ fun GeoMotionStudioScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importAudioUri(uri)
+    }
+
+    val exportBrainLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportBrainToUri(uri)
+    }
+
+    val importBrainLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importBrainFromUri(uri)
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -193,6 +213,29 @@ fun GeoMotionStudioScreen(
     ) { granted ->
         if (granted) startVoiceRecognition()
         else scope.launch { snackbarHostState.showSnackbar("Microphone permission is required for voice commands.") }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        val pending = pendingExportConfig ?: return@rememberLauncherForActivityResult
+        pendingExportConfig = null
+        viewModel.exportMp4(pending.first, pending.second)
+    }
+
+    fun launchBackgroundExport(fps: Int, resolution: ExportResolution) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val hasNotif = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasNotif) {
+                pendingExportConfig = fps to resolution
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        viewModel.exportMp4(fps, resolution)
     }
 
     Scaffold(
@@ -277,8 +320,10 @@ fun GeoMotionStudioScreen(
                             viewModel = viewModel,
                             promptText = promptText,
                             isListeningVoice = isListeningVoice,
+                            stepByStepMode = stepByStepMode,
                             project = project,
                             decisionReport = decisionReport,
+                            adaptiveMemory = adaptiveMemory,
                             currentTimeMs = currentTimeMs,
                             audioBusy = audioBusy,
                             selectedSceneId = selectedSceneId,
@@ -295,6 +340,9 @@ fun GeoMotionStudioScreen(
                                 searchAsCountryHighlight = asCountry
                                 showPlaceSearch = true
                             },
+                            onOpenTeachDialog = { showTeachDialog = true },
+                            onExportBrain = { exportBrainLauncher.launch("geomotion_brain_backup.json") },
+                            onImportBrain = { importBrainLauncher.launch(arrayOf("application/json", "text/*")) },
                             onStartGps = {
                                 val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                                 if (hasLoc) viewModel.locationTracker.startTracking()
@@ -326,8 +374,10 @@ fun GeoMotionStudioScreen(
                             viewModel = viewModel,
                             promptText = promptText,
                             isListeningVoice = isListeningVoice,
+                            stepByStepMode = stepByStepMode,
                             project = project,
                             decisionReport = decisionReport,
+                            adaptiveMemory = adaptiveMemory,
                             currentTimeMs = currentTimeMs,
                             audioBusy = audioBusy,
                             selectedSceneId = selectedSceneId,
@@ -344,6 +394,9 @@ fun GeoMotionStudioScreen(
                                 searchAsCountryHighlight = asCountry
                                 showPlaceSearch = true
                             },
+                            onOpenTeachDialog = { showTeachDialog = true },
+                            onExportBrain = { exportBrainLauncher.launch("geomotion_brain_backup.json") },
+                            onImportBrain = { importBrainLauncher.launch(arrayOf("application/json", "text/*")) },
                             onStartGps = {
                                 val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                                 if (hasLoc) viewModel.locationTracker.startTracking()
@@ -359,11 +412,31 @@ fun GeoMotionStudioScreen(
     if (showPlaceSearch) {
         PlaceSearchSheet(
             asCountryHighlight = searchAsCountryHighlight,
+            extraPlaces = adaptiveMemory.learnedPlaces,
             onDismiss = { showPlaceSearch = false },
             onSelectPlace = { viewModel.addPlaceScene(it, asCountryHighlight = searchAsCountryHighlight) },
             onAddCustomCoordinate = { name, lat, lon ->
                 viewModel.addCoordinateScene(name, "Custom Coordinate", lat, lon)
             }
+        )
+    }
+
+    if (showTeachDialog) {
+        val (camLat, camLon) = viewModel.currentCameraCoordinates()
+        TeachPlaceDialog(
+            learnedPlaces = adaptiveMemory.learnedPlaces,
+            learnedRules = adaptiveMemory.learnedRules,
+            initialLat = camLat,
+            initialLon = camLon,
+            onDismiss = { showTeachDialog = false },
+            onTeachPlace = { en, bn, al, lat, lon ->
+                viewModel.teachCustomPlace(en, bn, al, lat, lon)
+            },
+            onDeletePlace = { viewModel.deleteLearnedPlace(it) },
+            onTeachRule = { phrase, tag ->
+                viewModel.teachCustomRule(phrase, tag)
+            },
+            onDeleteRule = { viewModel.deleteLearnedRule(it) }
         )
     }
 
@@ -383,7 +456,7 @@ fun GeoMotionStudioScreen(
         ExportOptionsDialog(
             project = project,
             onDismiss = { showExportOptions = false },
-            onStartExport = { fps, res -> viewModel.exportMp4(fps, res) }
+            onStartExport = { fps, res -> launchBackgroundExport(fps, res) }
         )
     }
 
@@ -494,8 +567,10 @@ private fun ActiveTabContent(
     viewModel: GeoMotionViewModel,
     promptText: String,
     isListeningVoice: Boolean,
+    stepByStepMode: Boolean,
     project: com.example.model.VideoProject,
     decisionReport: com.example.model.DecisionReport?,
+    adaptiveMemory: AdaptivePreferenceEngine.AdaptiveMemorySnapshot,
     currentTimeMs: Long,
     audioBusy: Boolean,
     selectedSceneId: String?,
@@ -506,20 +581,30 @@ private fun ActiveTabContent(
     onVoiceClick: () -> Unit,
     onUploadAudio: () -> Unit,
     onOpenPlaceSearch: (asCountryHighlight: Boolean) -> Unit,
+    onOpenTeachDialog: () -> Unit,
+    onExportBrain: () -> Unit,
+    onImportBrain: () -> Unit,
     onStartGps: () -> Unit
 ) {
     when (activeTab) {
         StudioTab.AI_BRAIN -> AiBrainPanel(
             promptText = promptText,
             isListeningVoice = isListeningVoice,
+            stepByStepMode = stepByStepMode,
             project = project,
             decisionReport = decisionReport,
+            adaptiveMemory = adaptiveMemory,
             onPromptChange = { viewModel.updatePromptText(it) },
+            onToggleStepByStep = { viewModel.toggleStepByStepMode() },
             onGenerateClick = { viewModel.generateFromPrompt() },
             onVoiceClick = onVoiceClick,
             onQuickPromptClick = { viewModel.generateFromPrompt(it) },
             onScaleDurationSeconds = { viewModel.scaleTotalDurationSeconds(it) },
-            onSelectMapStyle = { viewModel.setMapStyle(it) }
+            onSelectMapStyle = { viewModel.setMapStyle(it) },
+            onOpenTeachDialog = onOpenTeachDialog,
+            onExportBrain = onExportBrain,
+            onImportBrain = onImportBrain,
+            onClearMemory = { viewModel.clearLearnedMemory() }
         )
         StudioTab.AUDIO_SYNC -> AudioSyncPanel(
             project = project,
