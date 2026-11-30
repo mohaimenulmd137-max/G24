@@ -55,7 +55,8 @@ class InAppDecisionEngineTest {
         val scenes = result.project.scenes
         assertEquals(4, scenes.size)
 
-        assertEquals(SceneType.COUNTRY_HIGHLIGHT, scenes[0].sceneType)
+        assertEquals(SceneType.FLY_TO_PLACE, scenes[0].sceneType)
+        assertEquals(null, scenes[0].highlightCountry)
         assertEquals("Bangladesh", scenes[0].placeName)
         assertEquals(302_000L, scenes[0].durationMs)
 
@@ -108,7 +109,15 @@ class InAppDecisionEngineTest {
             currentProject = base
         )
         assertEquals(VehicleType.AIRPLANE, planeRes.project.scenes.last().vehicleType)
-        assertEquals(SceneType.COUNTRY_HIGHLIGHT, planeRes.project.scenes.last().sceneType)
+        assertEquals(SceneType.ROUTE_JOURNEY, planeRes.project.scenes.last().sceneType)
+        assertEquals(null, planeRes.project.scenes.last().highlightCountry)
+
+        val borderPlaneRes = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "Dhaka to Japan বর্ডার হাইলাইট বিমান ১২ সেকেন্ড",
+            currentProject = base
+        )
+        assertEquals(SceneType.COUNTRY_HIGHLIGHT, borderPlaneRes.project.scenes.last().sceneType)
+        assertEquals("Japan", borderPlaneRes.project.scenes.last().highlightCountry)
     }
 
     @Test
@@ -312,5 +321,129 @@ class InAppDecisionEngineTest {
         val dual = s5.scenes.last()
         assertEquals(2, dual.dualMarchUnits.size)
         assertTrue(dual.dualMarchUnits.all { it.vehicleType == VehicleType.PEOPLE })
+    }
+
+    @Test
+    fun strictPromptFidelityResolvesKuwaitAndKoreaCapitalWithoutExtraStops() {
+        val result = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "আমরা প্রথমে কুয়েতে যাব কুয়েতে যাওয়ার পরে কুরিয়ার দের রাজধানী লাল কালি দিয়ে",
+            currentProject = VideoProject()
+        )
+        val stops = result.project.scenes.map { it.placeName }
+        assertEquals(listOf("Kuwait", "Seoul"), stops)
+        assertEquals(0xFFFF3B30.toInt(), result.project.scenes[1].borderColorHex)
+    }
+
+    @Test
+    fun thirdLearningTwoCountryMissileStrikeSetsCraterAndFire() {
+        val result = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "জাপান থেকে মিসাইল আমেরিকায় পড়ে গর্ত হয়ে আগুন ধরে যাবে",
+            currentProject = VideoProject()
+        )
+        val scenes = result.project.scenes
+        assertEquals(listOf("Japan", "United States"), scenes.map { it.placeName })
+        assertEquals(VehicleType.MISSILE, scenes.last().vehicleType)
+        assertTrue(scenes.last().impactCraterFire)
+    }
+
+    @Test
+    fun thirdLearningThreeCountryMissileFlyoverArcsOverMiddleCountryToImpactTarget() {
+        val result = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "জাপান থেকে একটা মিসাইল রকেট আকাশ পথ দিয়ে উপর দিয়ে আমেরিকায় পড়বে তো ঠিক ওই মিসাইলডা আফ্রিকায় পড়ে ভূখণ্ডে গর্ত হয়ে যাবে বা আগুন ধরে যাবে",
+            currentProject = VideoProject()
+        )
+        val scenes = result.project.scenes
+        assertEquals(listOf("Japan", "Africa"), scenes.map { it.placeName })
+        val impact = scenes.last()
+        assertEquals(SceneType.ROUTE_JOURNEY, impact.sceneType)
+        assertEquals(VehicleType.MISSILE, impact.vehicleType)
+        assertTrue(impact.impactCraterFire)
+        val usa = WorldPlaces.allPlaces.first { it.nameEn == "United States" }
+        assertNotNull(impact.waypointLat)
+        assertNotNull(impact.waypointLon)
+        assertEquals(usa.lat, impact.waypointLat!!, 0.01)
+        assertEquals(usa.lon, impact.waypointLon!!, 0.01)
+    }
+
+    @Test
+    fun plainCountryNavigationDoesNotDrawUnrequestedBorder() {
+        listOf(
+            "বাংলাদেশ",
+            "বাংলাদেশে যাব",
+            "বাংলাদেশ দেখাও",
+            "বাংলাদেশ একেবারে সুন্দর দেখাও"
+        ).forEach { prompt ->
+            val res = InAppDecisionEngine.analyzeAndBuildProject(prompt, VideoProject())
+            val first = res.project.scenes.first()
+            assertEquals("Failed for prompt: $prompt", "Bangladesh", first.placeName)
+            assertEquals("Unexpected border sceneType for prompt: $prompt", SceneType.FLY_TO_PLACE, first.sceneType)
+            assertEquals("Unexpected highlightCountry for prompt: $prompt", null, first.highlightCountry)
+        }
+    }
+
+    @Test
+    fun negatedBorderCommandSuppressesBorderEvenWithMapKeywordsAndFollowUpRemovesBorder() {
+        val direct = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশের মানচিত্র দেখাও বর্ডার লাগবে না",
+            currentProject = VideoProject()
+        )
+        val first = direct.project.scenes.first()
+        assertEquals("Bangladesh", first.placeName)
+        assertEquals(SceneType.FLY_TO_PLACE, first.sceneType)
+        assertEquals(null, first.highlightCountry)
+        assertEquals(null, first.borderColorHex)
+
+        // Follow-up removal after explicit border highlight
+        val drawn = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ বর্ডার আঁকো",
+            currentProject = VideoProject()
+        ).project
+        assertEquals(SceneType.COUNTRY_HIGHLIGHT, drawn.scenes.first().sceneType)
+        assertEquals("Bangladesh", drawn.scenes.first().highlightCountry)
+
+        val removed = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বর্ডার লাগবে না",
+            currentProject = drawn
+        ).project
+        assertEquals(SceneType.FLY_TO_PLACE, removed.scenes.first().sceneType)
+        assertEquals(null, removed.scenes.first().highlightCountry)
+    }
+
+    @Test
+    fun convertsSpokenBengaliNumbersAndSpacedVoiceParticles() {
+        val res = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলা দেশ এ পাঁচ সেকেন্ড যাব",
+            currentProject = VideoProject()
+        )
+        val scene = res.project.scenes.first()
+        assertEquals("Bangladesh", scene.placeName)
+        assertEquals(5_000L, scene.durationMs)
+        assertEquals(SceneType.FLY_TO_PLACE, scene.sceneType)
+        assertEquals(null, scene.highlightCountry)
+
+        val halfMin = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ঢাকা থেকে দুবাই দেড় মিনিট হেলিকপ্টার",
+            currentProject = VideoProject()
+        )
+        assertEquals(listOf("Dhaka", "Dubai"), halfMin.project.scenes.map { it.placeName })
+        assertEquals(90_000L, halfMin.project.totalDurationMs)
+        assertEquals(VehicleType.DRONE, halfMin.project.scenes.last().vehicleType)
+    }
+
+    @Test
+    fun chooseBestVoiceTranscriptSelectsAccurateGeographicAndCommandHypothesis() {
+        val chosen = InAppDecisionEngine.chooseBestVoiceTranscript(
+            candidates = listOf(
+                "বাংলার দেশ এই যাচ্ছি",
+                "বাংলাদেশ এ দশ সেকেন্ড যাব",
+                "বাংলা"
+            )
+        )
+        assertEquals("বাংলাদেশ এ দশ সেকেন্ড যাব", chosen)
+
+        val built = InAppDecisionEngine.analyzeAndBuildProject(chosen, VideoProject())
+        assertEquals("Bangladesh", built.project.scenes.first().placeName)
+        assertEquals(10_000L, built.project.scenes.first().durationMs)
+        assertEquals(null, built.project.scenes.first().highlightCountry)
     }
 }

@@ -42,9 +42,19 @@ object InAppDecisionEngine {
     )
 
     private val stopConnectors = setOf(
-        "to", "then", "and", "via", "towards", "into", "from", "toward",
-        "থেকে", "হয়ে", "হয়ে", "তারপর", "তারপরে", "এরপর", "এবং", "ও", "দিয়ে", "দিয়ে", "যাবে", "যাও", "পর্যন্ত", "আর", "দিকে"
+        "to", "then", "and", "via", "towards", "into", "from", "toward", "over", "above",
+        "থেকে", "হয়ে", "হয়ে", "তারপর", "তারপরে", "এরপর", "এবং", "ও", "দিয়ে", "দিয়ে", "যাবে", "যাও", "পর্যন্ত", "আর", "দিকে"
     )
+
+    private val multiWordPlaceTokens: Set<String> by lazy {
+        WorldPlaces.allPlaces
+            .flatMap { listOf(it.nameEn, it.nameBn) + it.aliases }
+            .map { normalizeBengaliNukta(it.trim().lowercase()) }
+            .filter { it.contains(' ') || it.contains('-') }
+            .flatMap { it.split(Regex("""[\s-]+""")) }
+            .filter { it.length >= 2 && it !in stopConnectors }
+            .toSet()
+    }
 
     private val noiseWords = setOf(
         "make", "create", "build", "generate", "show", "video", "map", "animation", "animated",
@@ -59,22 +69,83 @@ object InAppDecisionEngine {
         "red", "blue", "green", "yellow", "gold", "orange", "pink", "purple", "white", "cyan",
         "march", "marching", "walk", "walking", "army", "troops", "soldier", "soldiers", "people",
         "crowd", "vector", "emerge", "rise", "stand", "preparation", "preparing", "camera", "overview", "wide", "facing",
+        "missile", "missiles", "rocket", "rockets", "warhead", "ballistic", "nuke", "nuclear", "bomb",
+        "strike", "impact", "crater", "hole", "fire", "flame", "flames", "burn", "burning", "explode",
+        "explosion", "blast", "sky", "air", "space", "hit", "hits", "land", "lands", "crash", "crashes",
+        "capital", "territory", "ground", "soil", "after", "going",
         "আমাকে", "একটা", "একটি", "ভিডিও", "ম্যাপ", "ম্যাপটা", "মানচিত্র", "মানচিত্রটা", "মাঠ", "মাঠটা", "অ্যানিমেশন",
         "বানাও", "তৈরি", "করো", "কর", "দাও", "দিবা", "দেখাও", "দেখা", "সুন্দর", "ভালো",
         "সেকেন্ড", "সেকেন্ডে", "মিনিট", "মিনিটে", "ঘন্টা", "ঘণ্টা",
         "দ্রুত", "স্লো", "আস্তে", "ধীরে", "রাত", "ডার্ক", "স্যাটেলাইট", "ভ্রমণ", "রুট",
-        "বিট", "সিঙ্ক", "অডিও", "সহ", "সাথে", "দিয়ে", "দিয়ে", "করতে", "চাই", "যেতে", "যাব", "যাবে",
-        "যাত্রা", "শহর", "দেশ", "দেশের", "স্থান", "সব", "পৃথিবীর", "প্রথমে", "হাইলাইট", "বিরতি",
-        "কিছু", "দেখাবে", "না", "ফাঁকা", "আঁকো", "আঁক", "এঁকে", "একে", "আন্ডারলাইন", "মার্ক",
-        "বর্ডার", "সীমানা", "কালি", "রঙ", "রং", "রেখা", "টানো", "টান", "দাগ", "উপর", "দিয়ে", "দিকে",
+        "বিট", "সিঙ্ক", "অডিও", "সহ", "সাথে", "দিয়ে", "দিয়ে", "করতে", "চাই", "চাচ্ছি", "যেতে", "যাব", "যাবে",
+        "যাওয়ার", "যাওয়ার", "যায়", "যায়", "যাইতেছে", "যাচ্ছে", "যাচ্ছি", "গিয়ে", "গিয়ে", "পরে", "পর", "দের", "রাজধানী",
+        "যাত্রা", "শহর", "দেশ", "দেশের", "স্থান", "সব", "পৃথিবীর", "প্রথমে", "সর্বপ্রথম", "প্রথম", "হাইলাইট", "বিরতি",
+        "কিছু", "দেখাবে", "দেখতে", "না", "নাই", "নেই", "ফাঁকা", "আঁকো", "আঁক", "এঁকে", "একে", "আন্ডারলাইন", "মার্ক",
+        "বর্ডার", "বডার", "সীমানা", "সীমান্ত", "কালি", "রঙ", "রং", "রেখা", "টানো", "টান", "দাগ", "উপর", "উপরে", "দিকে",
         "লাল", "নীল", "সবুজ", "হলুদ", "সোনালি", "কমলা", "গোলাপি", "গোলাপী", "বেগুনি", "সাদা", "সায়ান",
         "দুটো", "দুটি", "দুই", "একসাথে", "একই", "স্ক্রিনে", "স্কিনে", "আমি", "আমরা", "তুমি", "সে", "সেও", "তারা", "তাদের",
         "এবার", "এখন", "এটা", "এটার", "এই", "ওই", "ওখান", "ওখানে", "সেখান", "সেখানে", "থাকবে", "হোক", "যাই", "তবে", "কোনো", "কোন",
+        "এ", "তে", "এর", "কে", "র", "চলো", "নিয়ে", "নিয়ে", "ঘুরে", "আসি", "আসুন", "শুধু", "খালি",
+        "লাগাও", "লাগবে", "লাগবেনা", "লাগতেছে", "দরকার", "কখনো", "কিন্তু", "তবুও", "তাও", "একদম", "একেবারে",
+        "করবে", "দিবে", "দেবে", "দিও", "বলিনি",
         "সোজা", "সুজা", "টুক", "টুকর", "পায়ে", "পায়ে", "হাঁটতে", "হাঁটবে", "হাঁটছে", "হেঁটে", "হাঁটা",
         "উঠবে", "উঠে", "উঠছে", "দাঁড়াবে", "সেনাবাহিনী", "সৈন্য", "আর্মি", "ফৌজ", "দল", "দলবল", "মানুষ", "মানুষজন", "জনগণ", "যোদ্ধা", "ভেক্টর",
-        "প্রস্তুতি", "দুজনের", "দৃশ্য", "দৃশ্যটা", "দৃশ্যরহাটা", "ক্যামেরা", "ক্যামেরাগুলো", "কেমন", "ভাবে", "রাখো", "রাখ", "বোঝা", "যায়", "যায়", "কী", "কি", "করছে",
-        "বলল", "বললেই", "বলে", "ঠিক", "যাইহোক", "এমন", "যেন", "হচ্ছে", "হয়ে", "হয়ে", "উল্টো", "পাল্টা", "মুখোমুখি",
-        "বিমান", "গাড়ি", "গাড়ি", "ট্রেন", "জাহাজ", "ড্রোন", "থ্রিডি", "plane", "car", "train", "ship", "3d", "flat"
+        "প্রস্তুতি", "দুজনের", "দৃশ্য", "দৃশ্যটা", "দৃশ্যরহাটা", "ক্যামেরা", "ক্যামেরাগুলো", "কেমন", "ভাবে", "রাখো", "রাখ", "বোঝা", "কী", "কি", "করছে",
+        "বলল", "বললেই", "বলে", "ঠিক", "যাইহোক", "এমন", "যেন", "হচ্ছে", "হয়ে", "হয়ে", "হয়", "হয়", "হলো", "উল্টো", "পাল্টা", "মুখোমুখি",
+        "মিসাইল", "মিসাইলডা", "মিসাইলটা", "রকেট", "রকেটটা", "ক্ষেপণাস্ত্র", "ক্ষেপনাস্ত্র", "বোমা",
+        "আকাশ", "আকাশে", "আকাশপথ", "আকাশপথে", "পথ", "পথে", "পড়বে", "পড়বে", "পড়ে", "পড়ে", "পড়লো", "পড়লো",
+        "ভূখণ্ড", "ভূখণ্ডে", "ভূখন্ড", "ভূখন্ডে", "মাটি", "মাটিতে", "জমিন", "জমিনে", "এলাকা", "এলাকায়", "জায়গায়", "জায়গায়",
+        "গর্ত", "আগুন", "আগুনে", "জ্বলবে", "জ্বলে", "ধরে", "ধরবে", "বিস্ফোরণ", "আঘাত", "হামলা", "উড়ে", "উড়ে", "উড়বে", "উড়বে",
+        "নিক্ষেপ", "ছোড়া", "ছোঁড়া", "ছাড়া", "ছাড়া", "ছাড়াই", "ছাড়াই", "ধ্বংস", "ক্ষতি", "ধসে", "বাজে", "বিভিন্ন", "তো", "বা", "নাকি",
+        "বিমান", "প্লেন", "ফ্লাইট", "উড়োজাহাজ", "উড়োজাহাজ", "হেলিকপ্টার", "চপার", "গাড়ি", "গাড়ি", "বাস", "ট্রাক", "বাইক",
+        "ট্রেন", "রেল", "মেট্রো", "জাহাজ", "নৌকা", "বোট", "লঞ্চ", "স্টিমার", "ড্রোন", "থ্রিডি",
+        "plane", "flight", "helicopter", "chopper", "car", "bus", "train", "ship", "boat", "3d", "flat"
+    )
+
+    private val countryCapitalNames = mapOf(
+        "Bangladesh" to "Dhaka",
+        "India" to "New Delhi",
+        "Pakistan" to "Islamabad",
+        "Nepal" to "Kathmandu",
+        "Bhutan" to "Thimphu",
+        "Sri Lanka" to "Colombo",
+        "South Korea" to "Seoul",
+        "Japan" to "Tokyo",
+        "China" to "Beijing",
+        "Taiwan" to "Taipei",
+        "Thailand" to "Bangkok",
+        "Malaysia" to "Kuala Lumpur",
+        "Indonesia" to "Jakarta",
+        "Vietnam" to "Hanoi",
+        "Philippines" to "Manila",
+        "Saudi Arabia" to "Riyadh",
+        "UAE" to "Abu Dhabi",
+        "Qatar" to "Doha",
+        "Oman" to "Muscat",
+        "Kuwait" to "Kuwait City",
+        "Turkey" to "Ankara",
+        "Iran" to "Tehran",
+        "Iraq" to "Baghdad",
+        "Egypt" to "Cairo",
+        "United Kingdom" to "London",
+        "France" to "Paris",
+        "Germany" to "Berlin",
+        "Italy" to "Rome",
+        "Spain" to "Madrid",
+        "Portugal" to "Lisbon",
+        "Netherlands" to "Amsterdam",
+        "Austria" to "Vienna",
+        "Czechia" to "Prague",
+        "Greece" to "Athens",
+        "Sweden" to "Stockholm",
+        "Norway" to "Oslo",
+        "Iceland" to "Reykjavik",
+        "Russia" to "Moscow",
+        "Kenya" to "Nairobi",
+        "Ethiopia" to "Addis Ababa",
+        "United States" to "Washington D.C.",
+        "Mexico" to "Mexico City",
+        "Argentina" to "Buenos Aires"
     )
 
     fun analyzeAndBuildProject(
@@ -84,7 +155,7 @@ object InAppDecisionEngine {
         learnedMemory: AdaptivePreferenceEngine.AdaptiveMemorySnapshot? = null,
         appendMode: Boolean = false
     ): GenerationResult {
-        val normalized = normalizeBengaliDigits(rawPrompt.trim())
+        val normalized = normalizeBengaliInput(rawPrompt.trim())
         val lower = normalized.lowercase()
         val learnedRules = learnedMemory?.learnedRules ?: emptyList()
 
@@ -92,13 +163,13 @@ object InAppDecisionEngine {
         val inferredStyle = inferMapStyle(lower, defaultStyle)
         val inferredAspect = inferAspectRatio(lower, currentProject.aspectRatio)
         val (inferredTransition, moodLabel, beatSyncRequested) = inferMoodAndMotion(lower)
-        val inferredTilt = inferTiltDegrees(lower, learnedMemory?.preferredTiltDegrees ?: 24f)
-        val inferredEasing = inferEasingCurve(lower, learnedMemory?.preferredEasing ?: EasingCurve.CINEMATIC_EASE)
+        val inferredTilt = inferTiltDegrees(lower, learnedMemory?.takeIf { it.experienceCount > 0 }?.preferredTiltDegrees ?: 24f)
+        val inferredEasing = inferEasingCurve(lower, learnedMemory?.takeIf { it.experienceCount > 0 }?.preferredEasing ?: EasingCurve.CINEMATIC_EASE)
         val extraPlaces = learnedMemory?.learnedPlaces ?: emptyList()
 
         val corrections = mutableListOf<String>()
 
-        // Split sequential clauses ("তারপর", "এরপর", "then", ";", "।", or mid-sentence "এবার"/"এখন")
+        // Split sequential clauses ("যাওয়ার পরে", "তারপর", "এরপর", "then", ";", "।", or mid-sentence "এবার"/"এখন")
         val clauses = splitPromptClauses(normalized)
 
         // Check whether this single-clause prompt is a conversational follow-up modification on the existing timeline
@@ -107,6 +178,7 @@ object InAppDecisionEngine {
             !isDualPreparationClause(lower, learnedRules) &&
             !isCompareCountriesClause(lower, learnedRules) &&
             !isEmergeMarchClause(lower, learnedRules) &&
+            !isMissileClause(lower, learnedRules) &&
             !isBlankClause(lower, learnedRules) &&
             !isTitleClause(lower) &&
             extractOrderedPlaces(clauses.first(), mutableListOf(), extraPlaces).isEmpty() &&
@@ -117,6 +189,7 @@ object InAppDecisionEngine {
             val modDur = extractDurationMs(cLower)
             val modColor = inferColorHex(cLower, learnedRules)
             val modSlow = isSlowDrawClause(cLower, learnedRules)
+            val modNegatedBorder = hasNegatedBorder(cLower)
             val modDraw = isDrawBorderClause(cLower, learnedRules)
             val modVehicle = inferExplicitVehicle(cLower, learnedRules)
             val modTilt = inferTiltDegreesOrNull(cLower)
@@ -124,15 +197,22 @@ object InAppDecisionEngine {
 
             val lastIdx = currentProject.scenes.lastIndex
             val last = currentProject.scenes[lastIdx]
+            val wantsBorderUpdate = !modNegatedBorder && (modDraw || modColor != null)
             val updatedLast = last.copy(
                 durationMs = modDur ?: last.durationMs,
                 transitionMs = minOf(last.transitionMs, modDur ?: last.durationMs),
-                sceneType = if ((modDraw || modColor != null) && WorldAtlasData.findCountryHighlight(last.highlightCountry ?: last.placeName) != null) {
-                    SceneType.COUNTRY_HIGHLIGHT
-                } else last.sceneType,
-                highlightCountry = last.highlightCountry ?: if ((modDraw || modColor != null) && WorldAtlasData.findCountryHighlight(last.placeName) != null) last.placeName else null,
-                borderColorHex = modColor ?: last.borderColorHex,
-                borderDrawSpeedSlow = modSlow || last.borderDrawSpeedSlow,
+                sceneType = when {
+                    modNegatedBorder && last.sceneType == SceneType.COUNTRY_HIGHLIGHT -> SceneType.FLY_TO_PLACE
+                    wantsBorderUpdate && WorldAtlasData.findCountryHighlight(last.highlightCountry ?: last.placeName) != null ->
+                        SceneType.COUNTRY_HIGHLIGHT
+                    else -> last.sceneType
+                },
+                highlightCountry = if (modNegatedBorder) null else (
+                    last.highlightCountry ?: if (wantsBorderUpdate && WorldAtlasData.findCountryHighlight(last.placeName) != null) last.placeName else null
+                ),
+                borderColorHex = if (modNegatedBorder) null else (modColor ?: last.borderColorHex),
+                extraHighlightCountries = if (modNegatedBorder) emptyList() else last.extraHighlightCountries,
+                borderDrawSpeedSlow = if (modNegatedBorder) false else (modSlow || last.borderDrawSpeedSlow),
                 vehicleType = modVehicle ?: last.vehicleType,
                 tiltDegrees = modTilt ?: last.tiltDegrees,
                 mapStyleOverride = modStyle ?: last.mapStyleOverride
@@ -285,16 +365,39 @@ object InAppDecisionEngine {
                     continue
                 }
 
-                // 4. Places / Countries / Route line / Map-Emerging Vector Army Marching
-                val clausePlaces = extractOrderedPlaces(clause, corrections, extraPlaces)
-                val isEmergeMarch = isEmergeMarchClause(cLower, learnedRules)
+                // 4. Places / Countries / Ballistic Missile Strike / Map-Emerging Vector Army Marching
+                val rawClausePlaces = extractOrderedPlaces(clause, corrections, extraPlaces)
+                val clausePlaces = resolveCapitalIfRequested(cLower, rawClausePlaces, extraPlaces)
+                val isMissile = isMissileClause(cLower, learnedRules)
+                val isEmergeMarch = !isMissile && isEmergeMarchClause(cLower, learnedRules)
+
+                if (isMissile && clausePlaces.isNotEmpty()) {
+                    val missileDrawBorder = !hasNegatedBorder(cLower) && (isDrawBorderClause(cLower, learnedRules) || clauseColor != null)
+                    val missileBuilt = buildMissileScenes(
+                        places = clausePlaces,
+                        allPriorScenes = allPriorScenes,
+                        requestedDurationMs = clauseDuration,
+                        clauseTilt = inferTiltDegrees(cLower, inferredTilt),
+                        clauseColor = clauseColor,
+                        clauseStyle = clauseStyle,
+                        inferredStyle = inferredStyle,
+                        inferredTransition = inferredTransition,
+                        inferredEasing = inferredEasing,
+                        drawBorder = missileDrawBorder
+                    )
+                    builtScenes.addAll(missileBuilt)
+                    addedNewContent = true
+                    continue
+                }
 
                 if (clausePlaces.isNotEmpty() || isEmergeMarch) {
                     val requestedClauseDur = (clauseDuration ?: if (isEmergeMarch) 6_000L else (clausePlaces.size.coerceAtLeast(1) * 4_500L))
                         .coerceIn(1_000L, 3_600_000L)
                     val clauseTilt = inferTiltDegrees(cLower, inferredTilt)
                     val isExplicitRouteLine = isRouteLineClause(cLower, learnedRules)
+                    val isNegatedCountryBorder = hasNegatedBorder(cLower)
                     val isDrawCountry = isDrawBorderClause(cLower, learnedRules)
+                    val wantsCountryBorder = !isNegatedCountryBorder && (isDrawCountry || clauseColor != null)
                     val isOrbit = cLower.contains("orbit") || cLower.contains("360") || cLower.contains("অরবিট")
                     val marchVeh = inferExplicitVehicle(cLower, learnedRules)
                         ?: allPriorScenes.lastOrNull { it.vehicleType == VehicleType.ARMY || it.vehicleType == VehicleType.PEOPLE }?.vehicleType
@@ -321,10 +424,16 @@ object InAppDecisionEngine {
                                 ?: PlaceEntry(counterScene.placeName, counterScene.placeName, "Country", counterScene.lat, counterScene.lon, counterScene.zoom, "Country")
 
                             // Ensure origin scene exists right before the march leg so MapCanvasRenderer marches from origin -> counter
+                            val priorOriginHighlight = allPriorScenes.any {
+                                it.highlightCountry?.equals(originPlace.nameEn, ignoreCase = true) == true ||
+                                    (it.sceneType == SceneType.COUNTRY_HIGHLIGHT && it.placeName.equals(originPlace.nameEn, ignoreCase = true))
+                            }
+                            val keepOriginBorder = !isNegatedCountryBorder && (wantsCountryBorder || priorOriginHighlight) &&
+                                WorldAtlasData.findCountryHighlight(originPlace.nameEn) != null
                             if (existingTail == null || !existingTail.placeName.equals(originPlace.nameEn, ignoreCase = true)) {
                                 builtScenes.add(
                                     AnimationScene(
-                                        sceneType = if (WorldAtlasData.findCountryHighlight(originPlace.nameEn) != null) SceneType.COUNTRY_HIGHLIGHT else SceneType.FLY_TO_PLACE,
+                                        sceneType = if (keepOriginBorder) SceneType.COUNTRY_HIGHLIGHT else SceneType.FLY_TO_PLACE,
                                         placeName = originPlace.nameEn,
                                         subtitle = originPlace.nameBn,
                                         lat = originPlace.lat,
@@ -333,8 +442,8 @@ object InAppDecisionEngine {
                                         tiltDegrees = clauseTilt,
                                         durationMs = 2_000L,
                                         transitionMs = 800L,
-                                        highlightCountry = if (WorldAtlasData.findCountryHighlight(originPlace.nameEn) != null) originPlace.nameEn else null,
-                                        borderColorHex = clauseColor ?: distinctCountryColor(allPriorScenes.size),
+                                        highlightCountry = if (keepOriginBorder) originPlace.nameEn else null,
+                                        borderColorHex = if (keepOriginBorder) (clauseColor ?: distinctCountryColor(allPriorScenes.size)) else null,
                                         accentColorHex = (clauseStyle ?: inferredStyle).accentHex
                                     )
                                 )
@@ -364,8 +473,8 @@ object InAppDecisionEngine {
                                     markerStyle = MarkerStyle.entries[(allPriorScenes.size + 1) % MarkerStyle.entries.size],
                                     vehicleType = marchVeh,
                                     emergeOriginFromMap = true,
-                                    highlightCountry = if (WorldAtlasData.findCountryHighlight(originPlace.nameEn) != null) originPlace.nameEn else null,
-                                    borderColorHex = originColor,
+                                    highlightCountry = if (keepOriginBorder) originPlace.nameEn else null,
+                                    borderColorHex = if (keepOriginBorder || priorLayers.isNotEmpty()) originColor else null,
                                     extraHighlightCountries = priorLayers,
                                     mapStyleOverride = clauseStyle,
                                     accentColorHex = (clauseStyle ?: inferredStyle).accentHex
@@ -374,9 +483,10 @@ object InAppDecisionEngine {
                             addedNewContent = true
                             continue
                         } else if (originPlace != null) {
+                            val drawSingleOrigin = wantsCountryBorder && WorldAtlasData.findCountryHighlight(originPlace.nameEn) != null
                             builtScenes.add(
                                 AnimationScene(
-                                    sceneType = if (WorldAtlasData.findCountryHighlight(originPlace.nameEn) != null) SceneType.COUNTRY_HIGHLIGHT else SceneType.FLY_TO_PLACE,
+                                    sceneType = if (drawSingleOrigin) SceneType.COUNTRY_HIGHLIGHT else SceneType.FLY_TO_PLACE,
                                     placeName = originPlace.nameEn,
                                     subtitle = originPlace.nameBn,
                                     lat = originPlace.lat,
@@ -387,8 +497,8 @@ object InAppDecisionEngine {
                                     transitionMs = minOf(1_500L, requestedClauseDur / 2),
                                     vehicleType = marchVeh,
                                     emergeOriginFromMap = true,
-                                    highlightCountry = if (WorldAtlasData.findCountryHighlight(originPlace.nameEn) != null) originPlace.nameEn else null,
-                                    borderColorHex = clauseColor ?: distinctCountryColor(allPriorScenes.size),
+                                    highlightCountry = if (drawSingleOrigin) originPlace.nameEn else null,
+                                    borderColorHex = if (drawSingleOrigin) (clauseColor ?: distinctCountryColor(allPriorScenes.size)) else null,
                                     mapStyleOverride = clauseStyle,
                                     accentColorHex = (clauseStyle ?: inferredStyle).accentHex
                                 )
@@ -433,9 +543,9 @@ object InAppDecisionEngine {
                                     markerStyle = MarkerStyle.entries[(allPriorScenes.size + idx) % MarkerStyle.entries.size],
                                     vehicleType = vehicle,
                                     emergeOriginFromMap = isEmergeMarch,
-                                    highlightCountry = if (WorldAtlasData.findCountryHighlight(place.nameEn) != null) place.nameEn else null,
-                                    borderColorHex = forceColor,
-                                    extraHighlightCountries = priorLayers,
+                                    highlightCountry = if (wantsCountryBorder && WorldAtlasData.findCountryHighlight(place.nameEn) != null) place.nameEn else null,
+                                    borderColorHex = if (isNegatedCountryBorder) null else forceColor,
+                                    extraHighlightCountries = if (isEmergeMarch) priorLayers else emptyList(),
                                     mapStyleOverride = clauseStyle,
                                     accentColorHex = (clauseStyle ?: inferredStyle).accentHex
                                 )
@@ -448,16 +558,17 @@ object InAppDecisionEngine {
                         clausePlaces.forEachIndexed { idx, place ->
                             val stopDur = if (idx == clausePlaces.lastIndex) (baseDur + remainderMs).coerceIn(1_000L, 3_600_000L) else baseDur
                             val hasBorder = WorldAtlasData.findCountryHighlight(place.nameEn) != null
-                            val isCountry = place.category == "Country" || isDrawCountry
                             val type = when {
                                 isOrbit -> SceneType.ORBIT_360
-                                isCountry && hasBorder -> SceneType.COUNTRY_HIGHLIGHT
+                                wantsCountryBorder && hasBorder -> SceneType.COUNTRY_HIGHLIGHT
                                 idx > 0 || (baseScenesSeed + builtScenes).isNotEmpty() -> SceneType.ROUTE_JOURNEY
                                 else -> SceneType.FLY_TO_PLACE
                             }
                             val prevStop = (baseScenesSeed + builtScenes).lastOrNull { it.sceneType != SceneType.BLANK_PAUSE }
                             val vehicle = inferVehicleForLeg(cLower, prevStop?.lat, prevStop?.lon, place, learnedRules)
-                            val assignedColor = clauseColor ?: if (type == SceneType.COUNTRY_HIGHLIGHT) distinctCountryColor((baseScenesSeed + builtScenes).size) else null
+                            val assignedColor = if (isNegatedCountryBorder) null else (
+                                clauseColor ?: if (type == SceneType.COUNTRY_HIGHLIGHT) distinctCountryColor((baseScenesSeed + builtScenes).size) else null
+                            )
                             builtScenes.add(
                                 AnimationScene(
                                     sceneType = type,
@@ -477,7 +588,7 @@ object InAppDecisionEngine {
                                     mapStyleOverride = clauseStyle,
                                     highlightCountry = if (type == SceneType.COUNTRY_HIGHLIGHT) place.nameEn else null,
                                     borderColorHex = assignedColor,
-                                    borderDrawSpeedSlow = clauseSlowDraw,
+                                    borderDrawSpeedSlow = if (isNegatedCountryBorder) false else clauseSlowDraw,
                                     accentColorHex = (clauseStyle ?: inferredStyle).accentHex
                                 )
                             )
@@ -491,10 +602,15 @@ object InAppDecisionEngine {
         // Single-clause non-append fallback
         if (builtScenes.isEmpty() && !addedNewContent) {
             val explicitDurationMs = extractDurationMs(lower)
-            val extractedStops = extractOrderedPlaces(normalized, corrections, extraPlaces)
+            val rawExtracted = extractOrderedPlaces(normalized, corrections, extraPlaces)
+            val extractedStops = resolveCapitalIfRequested(lower, rawExtracted, extraPlaces)
             val singleColor = inferColorHex(lower, learnedRules)
             val singleSlow = isSlowDrawClause(lower, learnedRules)
+            val singleNegatedBorder = hasNegatedBorder(lower)
             val singleDraw = isDrawBorderClause(lower, learnedRules)
+            val singleWantsBorder = !singleNegatedBorder && (singleDraw || singleColor != null)
+            val singleMissile = isMissileClause(lower, learnedRules)
+            val singleEmergeMarch = !singleMissile && isEmergeMarchClause(lower, learnedRules)
 
             if (isBlankClause(lower, learnedRules) && extractedStops.isEmpty()) {
                 builtScenes.add(
@@ -507,6 +623,21 @@ object InAppDecisionEngine {
                         zoom = 6f,
                         durationMs = (explicitDurationMs ?: 3_000L).coerceIn(1_000L, 3_600_000L),
                         transitionMs = 300L
+                    )
+                )
+            } else if (singleMissile && extractedStops.isNotEmpty()) {
+                builtScenes.addAll(
+                    buildMissileScenes(
+                        places = extractedStops,
+                        allPriorScenes = emptyList(),
+                        requestedDurationMs = explicitDurationMs,
+                        clauseTilt = inferredTilt,
+                        clauseColor = singleColor,
+                        clauseStyle = null,
+                        inferredStyle = inferredStyle,
+                        inferredTransition = inferredTransition,
+                        inferredEasing = inferredEasing,
+                        drawBorder = singleWantsBorder
                     )
                 )
             } else {
@@ -539,7 +670,8 @@ object InAppDecisionEngine {
                     val stopDur = if (idx == finalStops.lastIndex) (baseDur + remainderMs).coerceIn(1_000L, 3_600_000L) else baseDur
                     val hasBorder = WorldAtlasData.findCountryHighlight(place.nameEn) != null
                     val type = when {
-                        (place.category == "Country" || singleDraw) && hasBorder -> SceneType.COUNTRY_HIGHLIGHT
+                        singleEmergeMarch && idx > 0 -> SceneType.ROUTE_JOURNEY
+                        singleWantsBorder && hasBorder -> SceneType.COUNTRY_HIGHLIGHT
                         idx == 0 -> SceneType.FLY_TO_PLACE
                         else -> SceneType.ROUTE_JOURNEY
                     }
@@ -556,14 +688,21 @@ object InAppDecisionEngine {
                             bearing = if (inferredTransition == TransitionStyle.ORBIT_SWEEP) ((idx * 30f) - 20f) else 0f,
                             tiltDegrees = inferredTilt,
                             durationMs = stopDur,
-                            transitionMs = minOf(1_600L, stopDur / 2),
+                            transitionMs = if (singleEmergeMarch && type == SceneType.ROUTE_JOURNEY) {
+                                minOf(stopDur - 200L, (stopDur * 0.85f).toLong()).coerceAtLeast(800L)
+                            } else {
+                                minOf(1_600L, stopDur / 2)
+                            },
                             transition = inferredTransition,
                             easingCurve = inferredEasing,
                             markerStyle = MarkerStyle.entries[idx % MarkerStyle.entries.size],
                             vehicleType = vehicle,
+                            emergeOriginFromMap = singleEmergeMarch && type == SceneType.ROUTE_JOURNEY,
                             highlightCountry = if (type == SceneType.COUNTRY_HIGHLIGHT) place.nameEn else null,
-                            borderColorHex = singleColor,
-                            borderDrawSpeedSlow = singleSlow,
+                            borderColorHex = if (singleNegatedBorder) null else (
+                                singleColor ?: if (type == SceneType.COUNTRY_HIGHLIGHT) distinctCountryColor(idx) else null
+                            ),
+                            borderDrawSpeedSlow = if (singleNegatedBorder) false else singleSlow,
                             accentColorHex = inferredStyle.accentHex
                         )
                     )
@@ -607,7 +746,7 @@ object InAppDecisionEngine {
     }
 
     private fun splitPromptClauses(normalized: String): List<String> = normalized
-        .split(Regex("""(?i)\s*(?:তারপরে|তারপর|এরপর|\bthen\b|;|।)\s*|\s+(?=এবার\b|এখন\b)"""))
+        .split(Regex("""(?i)\s*(?:যাওয়ার পরে|যাওয়ার পর|যাওয়ার পরে|যাওয়ার পর|তারপরে|তারপর|এরপর|\bthen\b|;|।)\s*|\s+(?=এবার\b|এখন\b)"""))
         .map { it.trim() }
         .filter { it.isNotBlank() }
 
@@ -617,16 +756,15 @@ object InAppDecisionEngine {
     ): Boolean {
         if (isDualPreparationClause(lower, learnedRules)) return true
         if (isCompareCountriesClause(lower, learnedRules)) return true
-        if (isEmergeMarchClause(lower, learnedRules) &&
-            listOf("থেকে", "উঠে", "উঠবে", "সেও", "ওখান", "from", "walk", "march").any { lower.contains(it) }
-        ) return true
         return listOf("এবার", "এখন", "তারপর", "তারপরে", "এরপর", "আরও", "next ", "now ", "also ")
             .any { lower.startsWith(it) }
     }
 
     private fun isFollowUpModificationClause(lower: String): Boolean {
-        return listOf("এটা", "এটার", "এইটার", "আগের", "একে ", "এটার ", "কালার", "রঙ", "রং", "থাকবে", "আস্তে", "ধীরে")
-            .any { lower.contains(it) }
+        return listOf(
+            "এটা", "এটার", "এইটার", "আগের", "একে ", "এটার ", "কালার", "রঙ", "রং",
+            "থাকবে", "আস্তে", "ধীরে", "বর্ডার", "বডার", "সীমানা"
+        ).any { lower.contains(it) }
     }
 
     private fun collectHighlightedLayersForCompare(
@@ -831,6 +969,15 @@ object InAppDecisionEngine {
         listOf("টাইটেল", "লেখা দেখাও", "title", "chapter", "text card")
             .any { lower.contains(it) }
 
+    private fun isMissileClause(lower: String, rules: List<AdaptivePreferenceEngine.LearnedRule>): Boolean =
+        hasLearnedRule(lower, rules, "VEHICLE_MISSILE") ||
+            hasLearnedRule(lower, rules, "MISSILE_IMPACT") ||
+            listOf(
+                "মিসাইল", "রকেট", "ক্ষেপণাস্ত্র", "ক্ষেপনাস্ত্র", "বোমা",
+                "missile", "rocket", "ballistic", "warhead", "icbm", "nuke"
+            ).any { lower.contains(it) } ||
+            listOf("গর্ত", "বিস্ফোরণ", "crater", "explosion", "detonate").any { lower.contains(it) }
+
     private fun isDualPreparationClause(lower: String, rules: List<AdaptivePreferenceEngine.LearnedRule>): Boolean =
         hasLearnedRule(lower, rules, "DUAL_PREPARATION_CAM") ||
             listOf(
@@ -858,13 +1005,38 @@ object InAppDecisionEngine {
                 "show both", "both maps", "both countries", "compare"
             ).any { lower.contains(it) }
 
-    private fun isDrawBorderClause(lower: String, rules: List<AdaptivePreferenceEngine.LearnedRule>): Boolean =
-        hasLearnedRule(lower, rules, "DRAW_COUNTRY") ||
-            listOf(
-                "আঁকো", "আঁক", "এঁকে", "একে", "আন্ডারলাইন", "মার্ক", "হাইলাইট",
-                "বর্ডার", "সীমানা", "কালি", "মানচিত্র", "ম্যাপটা", "মাঠ দেখাও", "মাঠটা",
-                "underline", "draw", "mark", "highlight", "border", "outline"
-            ).any { lower.contains(it) }
+    private fun containsWord(lower: String, word: String): Boolean =
+        Regex("""(?<!\p{L})${Regex.escape(word)}(?!\p{L})""").containsMatchIn(lower)
+
+    private fun hasNegatedBorder(lower: String): Boolean {
+        val exactNegations = listOf(
+            "বর্ডার না", "বর্ডার লাগবে না", "বর্ডার লাগবেনা", "বর্ডার ছাড়া", "বর্ডার ছাড়া", "বর্ডার ছাড়াই", "বর্ডার ছাড়াই",
+            "বর্ডার দিবা না", "বর্ডার দিবে না", "বর্ডার দেবে না", "বর্ডার দেবা না", "বর্ডার দিও না",
+            "বর্ডার আঁকবে না", "বর্ডার আঁকতে বলিনি", "বর্ডার চাই না", "বর্ডার চায় না",
+            "বর্ডার দরকার নেই", "বর্ডার দরকার নাই", "বর্ডার নেই", "বর্ডার নাই", "কোনো বর্ডার না", "কোন বর্ডার না",
+            "বডার না", "বডার লাগবে না", "বডার ছাড়া", "বডার ছাড়া",
+            "সীমানা না", "সীমানা লাগবে না", "সীমানা ছাড়া", "সীমানা ছাড়া",
+            "হাইলাইট না", "হাইলাইট ছাড়া", "হাইলাইট ছাড়া", "হাইলাইট লাগবে না",
+            "আঁকতে বলিনি", "আঁকতে বলি নি", "আঁকবে না", "আঁকবা না", "আঁকতে হবে না",
+            "no border", "without border", "don't draw", "do not draw", "no highlight", "no outline"
+        )
+        if (exactNegations.any { lower.contains(it) }) return true
+        return Regex("""(?:বর্ডার|বডার|সীমানা|হাইলাইট)\s+(?:টানবে|আঁকবে|আঁকতে|দিবে|দেবে|লাগবে|দরকার|চাই|ছাড়া|ছাড়া)?\s*(?:না|নাই|নেই|বলিনি)""")
+            .containsMatchIn(lower)
+    }
+
+    private fun isDrawBorderClause(lower: String, rules: List<AdaptivePreferenceEngine.LearnedRule>): Boolean {
+        if (hasNegatedBorder(lower)) return false
+        if (hasLearnedRule(lower, rules, "DRAW_COUNTRY")) return true
+        val phraseMatches = listOf(
+            "আঁকো", "আঁকবো", "আঁকব", "আঁকতে", "এঁকে", "আন্ডারলাইন", "হাইলাইট",
+            "বর্ডার", "বডার", "সীমানা", "কালি", "মানচিত্র", "ম্যাপটা", "ম্যাপে দাগ", "মাঠ দেখাও", "মাঠটা",
+            "underline", "highlight", "border", "outline"
+        ).any { lower.contains(it) }
+        if (phraseMatches) return true
+        val wordMatches = listOf("একে", "আঁক", "মার্ক", "রঙ", "রং", "draw", "mark")
+        return wordMatches.any { containsWord(lower, it) }
+    }
 
     private fun isSlowDrawClause(lower: String, rules: List<AdaptivePreferenceEngine.LearnedRule>): Boolean =
         hasLearnedRule(lower, rules, "DRAW_SLOW") ||
@@ -970,9 +1142,19 @@ object InAppDecisionEngine {
             .map { it.trim().trim('.', '!', '?', '"', '\'', '(', ')') }
             .filter { it.isNotEmpty() }
 
+        val multiPlaceTokens = multiWordPlaceTokens
+        val extraMultiTokens = if (extraPlaces.isEmpty()) emptySet() else extraPlaces
+            .flatMap { listOf(it.nameEn, it.nameBn) + it.aliases }
+            .map { normalizeBengaliNukta(it.trim().lowercase()) }
+            .filter { it.contains(' ') || it.contains('-') }
+            .flatMap { it.split(Regex("""[\s-]+""")) }
+            .filter { it.length >= 2 && it !in stopConnectors }
+            .toSet()
+
         val filteredTokens = rawTokens.filter { tok ->
-            val lower = tok.lowercase()
-            !lower.matches(Regex("""^\d+[smh]?$""")) && lower !in noiseWords
+            val lower = normalizeBengaliNukta(tok.lowercase())
+            !lower.matches(Regex("""^\d+(?:\.\d+)?[smh]?$""")) &&
+                (lower !in noiseWords || lower in multiPlaceTokens || lower in extraMultiTokens)
         }
 
         var i = 0
@@ -989,8 +1171,22 @@ object InAppDecisionEngine {
                     val slice = filteredTokens.subList(i, i + windowSize)
                     if (slice.any { it.lowercase() in stopConnectors }) continue
                     val rawPhrase = slice.joinToString(" ")
-                    val phrase = if (windowSize == 1) stripBengaliInflection(rawPhrase) else rawPhrase
-                    val matchResult = matchBestPlace(phrase, allowFuzzy = windowSize == 1 || phrase.length >= 4, extraPlaces = extraPlaces)
+                    val phraseCandidates = if (windowSize == 1) {
+                        bengaliWordCandidates(rawPhrase)
+                    } else {
+                        val prefix = slice.dropLast(1).joinToString(" ")
+                        bengaliWordCandidates(slice.last()).map { "$prefix $it" }
+                    }
+                    var matchResult: Pair<PlaceEntry, Boolean>? = null
+                    for (candPhrase in phraseCandidates) {
+                        matchResult = matchBestPlace(
+                            phrase = candPhrase,
+                            allowFuzzy = windowSize == 1 || candPhrase.length >= 4,
+                            extraPlaces = extraPlaces
+                        )
+                        if (matchResult != null && !matchResult.second) break
+                        if (matchResult != null) break
+                    }
                     if (matchResult != null) {
                         val (place, wasCorrected) = matchResult
                         if (found.lastOrNull()?.nameEn != place.nameEn) {
@@ -1011,19 +1207,167 @@ object InAppDecisionEngine {
         return found
     }
 
-    /**
-     * Strips common Bengali case suffixes ("ের", "তে", "কে", "য়ে", "য়", "ে") so inflections like
-     * "জাপানের", "আফগানিস্তানে", "ঢাকায়" match "জাপান", "আফগানিস্তান", "ঢাকা" directly.
-     */
-    private fun stripBengaliInflection(word: String): String {
-        val suffixes = listOf("ের", "তে", "কে", "য়ে", "য়", "ে", "র", "টা", "টি")
-        if (word.length <= 3) return word
-        for (suf in suffixes) {
-            if (word.endsWith(suf) && word.length - suf.length >= 3) {
-                return word.removeSuffix(suf)
+    private fun resolveCapitalIfRequested(
+        clauseLower: String,
+        places: List<PlaceEntry>,
+        extraPlaces: List<PlaceEntry>
+    ): List<PlaceEntry> {
+        if (!clauseLower.contains("রাজধানী") && !clauseLower.contains("capital")) return places
+        val catalog = extraPlaces + WorldPlaces.allPlaces
+        return places.map { place ->
+            if (place.category == "Country") {
+                val capName = countryCapitalNames[place.nameEn]
+                val capEntry = if (capName != null) {
+                    catalog.firstOrNull { it.nameEn.equals(capName, ignoreCase = true) }
+                } else {
+                    catalog.firstOrNull { it.country.equals(place.nameEn, ignoreCase = true) && it.category == "Capital" }
+                }
+                capEntry ?: place
+            } else {
+                place
             }
         }
-        return word
+    }
+
+    private fun buildMissileScenes(
+        places: List<PlaceEntry>,
+        allPriorScenes: List<AnimationScene>,
+        requestedDurationMs: Long?,
+        clauseTilt: Float,
+        clauseColor: Int?,
+        clauseStyle: MapStyle?,
+        inferredStyle: MapStyle,
+        inferredTransition: TransitionStyle,
+        inferredEasing: EasingCurve,
+        drawBorder: Boolean = false
+    ): List<AnimationScene> {
+        val out = mutableListOf<AnimationScene>()
+        val existingTail = allPriorScenes.lastOrNull {
+            it.sceneType != SceneType.BLANK_PAUSE && it.sceneType != SceneType.TEXT_TITLE_CARD
+        }
+
+        if (places.size >= 2) {
+            val origin = places.first()
+            val waypoint = if (places.size >= 3) places[1] else null
+            val target = places.last()
+
+            val totalDur = (requestedDurationMs ?: 8_500L).coerceIn(2_000L, 3_600_000L)
+            val needOriginScene = existingTail == null || !existingTail.placeName.equals(origin.nameEn, ignoreCase = true)
+            val originDur = if (needOriginScene) (totalDur * 0.24f).toLong().coerceIn(1_000L, 3_000L) else 0L
+            val impactDur = (totalDur - originDur).coerceAtLeast(1_000L)
+
+            if (needOriginScene) {
+                val hasOriginBorder = drawBorder && WorldAtlasData.findCountryHighlight(origin.nameEn) != null
+                out.add(
+                    AnimationScene(
+                        sceneType = if (hasOriginBorder) SceneType.COUNTRY_HIGHLIGHT else SceneType.FLY_TO_PLACE,
+                        placeName = origin.nameEn,
+                        subtitle = "${origin.nameBn} • Launch Site",
+                        lat = origin.lat,
+                        lon = origin.lon,
+                        zoom = origin.defaultZoom,
+                        tiltDegrees = maxOf(20f, clauseTilt),
+                        durationMs = originDur,
+                        transitionMs = minOf(800L, originDur / 2),
+                        highlightCountry = if (hasOriginBorder) origin.nameEn else null,
+                        borderColorHex = if (hasOriginBorder) (clauseColor ?: distinctCountryColor(allPriorScenes.size)) else null,
+                        mapStyleOverride = clauseStyle,
+                        accentColorHex = (clauseStyle ?: inferredStyle).accentHex
+                    )
+                )
+            }
+
+            val layers = if (drawBorder) {
+                collectColorsForCountries(
+                    priorScenes = allPriorScenes + out,
+                    places = listOfNotNull(origin, target),
+                    clauseColor = clauseColor
+                )
+            } else {
+                allPriorScenes.flatMap { s ->
+                    val own = s.highlightCountry?.let { c ->
+                        listOf(HighlightedCountryLayer(c, s.borderColorHex ?: s.accentColorHex))
+                    } ?: emptyList()
+                    s.extraHighlightCountries + own
+                }.distinctBy { it.countryName }
+            }
+            val hasTargetBorder = drawBorder && WorldAtlasData.findCountryHighlight(target.nameEn) != null
+            val subtitleText = if (waypoint != null) {
+                "Missile: ${origin.nameEn} ✈ ${waypoint.nameEn} → ${target.nameEn} Impact"
+            } else {
+                "Missile: ${origin.nameEn} → ${target.nameEn} Impact"
+            }
+
+            out.add(
+                AnimationScene(
+                    sceneType = SceneType.ROUTE_JOURNEY,
+                    placeName = target.nameEn,
+                    subtitle = subtitleText,
+                    lat = target.lat,
+                    lon = target.lon,
+                    zoom = target.defaultZoom,
+                    tiltDegrees = maxOf(28f, clauseTilt),
+                    durationMs = impactDur,
+                    transitionMs = (impactDur * 0.78f).toLong().coerceIn(1_000L, 6_000L),
+                    transition = inferredTransition,
+                    easingCurve = inferredEasing,
+                    markerStyle = MarkerStyle.TARGET_RETICLE,
+                    vehicleType = VehicleType.MISSILE,
+                    impactCraterFire = true,
+                    waypointLat = waypoint?.lat,
+                    waypointLon = waypoint?.lon,
+                    highlightCountry = if (hasTargetBorder) target.nameEn else null,
+                    borderColorHex = clauseColor ?: 0xFFFF6D00.toInt(),
+                    extraHighlightCountries = layers,
+                    mapStyleOverride = clauseStyle,
+                    accentColorHex = (clauseStyle ?: inferredStyle).accentHex
+                )
+            )
+        } else if (places.size == 1) {
+            val target = places.first()
+            val dur = (requestedDurationMs ?: 6_000L).coerceIn(1_000L, 3_600_000L)
+            val hasTargetBorder = drawBorder && WorldAtlasData.findCountryHighlight(target.nameEn) != null
+            val hasPriorOrigin = existingTail != null && !existingTail.placeName.equals(target.nameEn, ignoreCase = true)
+            out.add(
+                AnimationScene(
+                    sceneType = if (hasPriorOrigin) SceneType.ROUTE_JOURNEY else if (hasTargetBorder) SceneType.COUNTRY_HIGHLIGHT else SceneType.FLY_TO_PLACE,
+                    placeName = target.nameEn,
+                    subtitle = if (hasPriorOrigin) "Missile: ${existingTail!!.placeName} → ${target.nameEn} Impact" else "Missile Impact • ${target.nameBn}",
+                    lat = target.lat,
+                    lon = target.lon,
+                    zoom = target.defaultZoom,
+                    tiltDegrees = maxOf(28f, clauseTilt),
+                    durationMs = dur,
+                    transitionMs = (dur * 0.76f).toLong().coerceIn(1_000L, 5_500L),
+                    transition = inferredTransition,
+                    easingCurve = inferredEasing,
+                    markerStyle = MarkerStyle.TARGET_RETICLE,
+                    vehicleType = VehicleType.MISSILE,
+                    impactCraterFire = true,
+                    highlightCountry = if (hasTargetBorder) target.nameEn else null,
+                    borderColorHex = clauseColor ?: 0xFFFF6D00.toInt(),
+                    mapStyleOverride = clauseStyle,
+                    accentColorHex = (clauseStyle ?: inferredStyle).accentHex
+                )
+            )
+        }
+        return out
+    }
+
+    /**
+     * Generates exact & inflection-stripped Bengali candidates (checking single-char endings like "ে"
+     * before "তে" so "কুয়েতে" -> "কুয়েত" and "ভারতে" -> "ভারত" match cleanly).
+     */
+    private fun bengaliWordCandidates(word: String): List<String> {
+        val norm = normalizeBengaliNukta(word)
+        val candidates = linkedSetOf(norm)
+        val suffixes = listOf("ের", "কে", "য়ে", "য়", "ে", "র", "তে", "টা", "টি", "গুলো", "গুলি", "দের")
+        for (suf in suffixes) {
+            if (norm.endsWith(suf) && norm.length - suf.length >= 3) {
+                candidates.add(norm.removeSuffix(suf))
+            }
+        }
+        return candidates.toList()
     }
 
     private fun matchBestPlace(
@@ -1031,42 +1375,54 @@ object InAppDecisionEngine {
         allowFuzzy: Boolean,
         extraPlaces: List<PlaceEntry> = emptyList()
     ): Pair<PlaceEntry, Boolean>? {
-        val q = phrase.trim().lowercase()
-        if (q.length < 2) return null
+        val q = normalizeBengaliNukta(phrase.trim().lowercase())
+        if (q.length < 2 || q in noiseWords || q in stopConnectors) return null
         val catalog = if (extraPlaces.isEmpty()) WorldPlaces.allPlaces else (extraPlaces + WorldPlaces.allPlaces)
 
         for (place in catalog) {
-            if (place.nameEn.lowercase() == q || place.nameBn.lowercase() == q) {
+            val en = place.nameEn.lowercase()
+            val bn = normalizeBengaliNukta(place.nameBn.lowercase())
+            if (en == q || bn == q) {
                 return place to false
             }
-            if (place.aliases.any { it.lowercase() == q }) {
-                val isTypoLike = q != place.nameEn.lowercase() && q != place.nameBn.lowercase()
+            if (place.aliases.any { normalizeBengaliNukta(it.lowercase()) == q }) {
+                val isTypoLike = q != en && q != bn
                 return place to isTypoLike
             }
         }
 
         if (!allowFuzzy || q.length < 3) return null
 
-        val qPhonetic = phoneticSkeleton(q)
+        val isAsciiQuery = q.all { it.code < 128 }
+        val qPhonetic = if (isAsciiQuery) phoneticSkeleton(q) else ""
         var bestPlace: PlaceEntry? = null
         var bestScore = Int.MAX_VALUE
 
         for (place in catalog) {
-            val candidates = listOf(place.nameEn.lowercase(), place.nameBn.lowercase()) +
-                place.aliases.map { it.lowercase() }
+            val candidates = listOf(place.nameEn.lowercase(), normalizeBengaliNukta(place.nameBn.lowercase())) +
+                place.aliases.map { normalizeBengaliNukta(it.lowercase()) }
 
             for (cand in candidates) {
                 if (cand.length < 3) continue
+                val isAsciiCand = cand.all { it.code < 128 }
+                if (isAsciiQuery != isAsciiCand) continue
+
                 val dist = WorldPlaces.editDistance(q, cand)
-                val maxAllowed = when {
-                    q.length <= 4 -> 1
-                    q.length <= 8 -> 2
-                    else -> 3
+                val maxAllowed = if (isAsciiQuery) {
+                    when {
+                        q.length <= 4 -> 1
+                        q.length <= 8 -> 2
+                        else -> 3
+                    }
+                } else {
+                    // Strict fuzzy guard for Bengali/non-ASCII words so ordinary Bengali words never falsely match cities
+                    if (q.length < 4 || cand.length < 4 || q[0] != cand[0]) 0
+                    else if (q.length >= 7) 2 else 1
                 }
-                if (dist <= maxAllowed && dist < bestScore) {
+                if (maxAllowed > 0 && dist <= maxAllowed && dist < bestScore) {
                     bestScore = dist
                     bestPlace = place
-                } else if (qPhonetic.length >= 3 && qPhonetic == phoneticSkeleton(cand)) {
+                } else if (isAsciiQuery && qPhonetic.length >= 3 && qPhonetic == phoneticSkeleton(cand)) {
                     if (1 < bestScore) {
                         bestScore = 1
                         bestPlace = place
@@ -1203,20 +1559,23 @@ object InAppDecisionEngine {
                 "VEHICLE_DRONE" -> VehicleType.DRONE
                 "VEHICLE_ARMY" -> VehicleType.ARMY
                 "VEHICLE_PEOPLE" -> VehicleType.PEOPLE
+                "VEHICLE_MISSILE" -> VehicleType.MISSILE
                 else -> null
             }
         }
         return when {
+            listOf("মিসাইল", "রকেট", "ক্ষেপণাস্ত্র", "ক্ষেপনাস্ত্র", "missile", "rocket", "ballistic", "warhead")
+                .any { lower.contains(it) } -> VehicleType.MISSILE
             listOf("সেনাবাহিনী", "সৈন্য", "আর্মি", "ফৌজ", "যোদ্ধা", "army", "soldier", "troops", "military", "infantry")
                 .any { lower.contains(it) } -> VehicleType.ARMY
             listOf("মানুষজন", "মানুষ", "দলবল", "জনগণ", "people", "crowd", "villagers", "marchers")
                 .any { lower.contains(it) } -> VehicleType.PEOPLE
             listOf("no vehicle", "none", "পিন").any { lower.contains(it) } -> VehicleType.NONE
-            listOf("drone", "ড্রোন", "fpv").any { lower.contains(it) } -> VehicleType.DRONE
-            listOf("train", "rail", "ট্রেন", "রেল").any { lower.contains(it) } -> VehicleType.TRAIN
-            listOf("ship", "boat", "cruise", "জাহাজ", "নৌকা").any { lower.contains(it) } -> VehicleType.SHIP
-            listOf("car", "bus", "drive", "road", "গাড়ি", "গাড়ি", "বাস").any { lower.contains(it) } -> VehicleType.CAR
-            listOf("plane", "flight", "fly", "বিমান").any { lower.contains(it) } -> VehicleType.AIRPLANE
+            listOf("drone", "ড্রোন", "fpv", "হেলিকপ্টার", "helicopter", "চপার", "chopper").any { lower.contains(it) } -> VehicleType.DRONE
+            listOf("train", "rail", "ট্রেন", "রেল", "মেট্রো").any { lower.contains(it) } -> VehicleType.TRAIN
+            listOf("ship", "boat", "cruise", "জাহাজ", "নৌকা", "বোট", "লঞ্চ", "স্টিমার").any { lower.contains(it) } -> VehicleType.SHIP
+            listOf("car", "bus", "drive", "road", "গাড়ি", "গাড়ি", "বাস", "ট্রাক", "বাইক").any { lower.contains(it) } -> VehicleType.CAR
+            listOf("plane", "flight", "fly", "বিমান", "প্লেন", "ফ্লাইট", "উড়োজাহাজ", "উড়োজাহাজ").any { lower.contains(it) } -> VehicleType.AIRPLANE
             else -> null
         }
     }
@@ -1261,13 +1620,105 @@ object InAppDecisionEngine {
         return r * c
     }
 
-    private fun normalizeBengaliDigits(text: String): String {
+    /**
+     * Scores multiple SpeechRecognizer hypotheses and selects the transcript that cleanly resolves
+     * to real geographic places, durations, vehicles, and explicit scene commands while respecting
+     * SpeechRecognizer acoustic ordering on ties.
+     */
+    fun chooseBestVoiceTranscript(
+        candidates: List<String>,
+        extraPlaces: List<PlaceEntry> = emptyList(),
+        learnedRules: List<AdaptivePreferenceEngine.LearnedRule> = emptyList()
+    ): String {
+        val cleanCandidates = candidates.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanCandidates.isEmpty()) return ""
+        if (cleanCandidates.size == 1) return cleanCandidates.first()
+
+        var bestCandidate = cleanCandidates.first()
+        var bestScore = Int.MIN_VALUE
+
+        cleanCandidates.forEachIndexed { idx, raw ->
+            val norm = normalizeBengaliInput(raw)
+            val lower = norm.lowercase()
+            val corrections = mutableListOf<String>()
+            val places = extractOrderedPlaces(norm, corrections, extraPlaces)
+            var score = -(idx * 3)
+
+            if (places.isNotEmpty()) {
+                val exactBonus = (places.size - corrections.size).coerceAtLeast(0) * 25
+                val fuzzyBonus = corrections.size.coerceAtMost(places.size) * 12
+                score += 15 + exactBonus + fuzzyBonus
+            }
+            if (extractDurationMs(lower) != null) score += 12
+            if (inferExplicitVehicle(lower, learnedRules) != null) score += 10
+            if (isMissileClause(lower, learnedRules)) score += 10
+            if (isEmergeMarchClause(lower, learnedRules)) score += 10
+            if (isDualPreparationClause(lower, learnedRules)) score += 10
+            if (isCompareCountriesClause(lower, learnedRules)) score += 10
+            if (isDrawBorderClause(lower, learnedRules)) score += 10
+            if (hasNegatedBorder(lower)) score += 8
+            if (inferColorHex(lower, learnedRules) != null) score += 8
+            if (inferMapStyleOrNull(lower) != null) score += 6
+            if (lower.contains("রাজধানী") || lower.contains("capital")) score += 8
+
+            if (score > bestScore) {
+                bestScore = score
+                bestCandidate = raw
+            }
+        }
+        return bestCandidate
+    }
+
+    private fun normalizeBengaliNukta(text: String): String = text
+        .replace("\u09AF\u09BC", "\u09DF") // য + ় -> য়
+        .replace("\u09A1\u09BC", "\u09DC") // ড + ় -> ড়
+        .replace("\u09A2\u09BC", "\u09DD") // ঢ + ় -> ঢ়
+
+    private fun convertSpokenBengaliNumbers(text: String): String {
+        val numberWords = mapOf(
+            "এক" to "1",
+            "দুই" to "2", "দুটো" to "2", "দুটি" to "2",
+            "তিন" to "3",
+            "চার" to "4",
+            "পাঁচ" to "5", "পাঁচটা" to "5",
+            "ছয়" to "6", "ছয়" to "6",
+            "সাত" to "7",
+            "আট" to "8",
+            "নয়" to "9", "নয়" to "9",
+            "দশ" to "10",
+            "এগারো" to "11",
+            "বারো" to "12",
+            "পনেরো" to "15", "পনের" to "15",
+            "বিশ" to "20", "কুড়ি" to "20", "কুড়ি" to "20",
+            "পঁচিশ" to "25",
+            "ত্রিশ" to "30",
+            "চল্লিশ" to "40",
+            "পঞ্চাশ" to "50",
+            "ষাট" to "60"
+        )
+        var out = text
+            .replace(Regex("""(?:দেড়|দেড়)\s*(মিনিট|মিনিটে)"""), "1.5 $1")
+            .replace(Regex("""(?:আধা|অর্ধেক)\s*(মিনিট|মিনিটে)"""), "30 সেকেন্ড")
+        val wordsAlternation = numberWords.keys.joinToString("|") { Regex.escape(it) }
+        val regex = Regex(
+            """(?<!\p{L})($wordsAlternation)\s+(সেকেন্ডে?|মিনিটে?|ঘণ্টা|ঘন্টা|seconds?|secs?|minutes?|mins?|hours?|hrs?)(?!\p{L})""",
+            RegexOption.IGNORE_CASE
+        )
+        out = regex.replace(out) { m ->
+            val num = numberWords[m.groupValues[1].lowercase()] ?: m.groupValues[1]
+            "$num ${m.groupValues[2]}"
+        }
+        return out
+    }
+
+    private fun normalizeBengaliInput(text: String): String {
+        val nuktaFixed = normalizeBengaliNukta(text)
         val bnDigits = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
-        val sb = StringBuilder(text.length)
-        for (ch in text) {
+        val sb = StringBuilder(nuktaFixed.length)
+        for (ch in nuktaFixed) {
             val idx = bnDigits.indexOf(ch)
             if (idx >= 0) sb.append(('0'.code + idx).toChar()) else sb.append(ch)
         }
-        return sb.toString()
+        return convertSpokenBengaliNumbers(sb.toString())
     }
 }

@@ -137,7 +137,8 @@ enum class VehicleType(val displayName: String, val bengaliName: String) {
     TRAIN("Train", "ট্রেন"),
     DRONE("Drone", "ড্রোন"),
     ARMY("Army Squad", "সেনাবাহিনী"),
-    PEOPLE("People Group", "দলবল / মানুষ")
+    PEOPLE("People Group", "দলবল / মানুষ"),
+    MISSILE("Missile / Rocket", "মিসাইল / রকেট")
 }
 
 enum class EasingCurve(val displayName: String) {
@@ -187,6 +188,9 @@ data class AnimationScene(
     val borderColorHex: Int? = null,
     val borderDrawSpeedSlow: Boolean = false,
     val emergeOriginFromMap: Boolean = false,
+    val impactCraterFire: Boolean = false,
+    val waypointLat: Double? = null,
+    val waypointLon: Double? = null,
     val extraHighlightCountries: List<HighlightedCountryLayer> = emptyList(),
     val dualMarchUnits: List<MarchingUnitLayer> = emptyList(),
     val accentColorHex: Int = 0xFF00E5FF.toInt()

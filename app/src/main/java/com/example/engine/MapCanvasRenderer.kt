@@ -147,12 +147,30 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             rawEased
         }
 
-        val lat = lerp(prev.lat, active.lat, easedT.toDouble())
-        val lon = lerpShortestLon(prev.lon, active.lon, easedT.toDouble())
+        val lat: Double
+        val lon: Double
+        val wpLat = active.waypointLat
+        val wpLon = active.waypointLon
+        if (active.vehicleType == VehicleType.MISSILE && wpLat != null && wpLon != null && active.sceneType == SceneType.ROUTE_JOURNEY) {
+            val flightT = (rawTransT / 0.76f).coerceIn(0f, 1f)
+            if (flightT < 0.5f) {
+                val subT = easeInOutCubic(flightT * 2f)
+                lat = lerp(prev.lat, wpLat, subT.toDouble())
+                lon = lerpShortestLon(prev.lon, wpLon, subT.toDouble())
+            } else {
+                val subT = easeInOutCubic(((flightT - 0.5f) * 2f).coerceIn(0f, 1f))
+                lat = lerp(wpLat, active.lat, subT.toDouble())
+                lon = lerpShortestLon(wpLon, active.lon, subT.toDouble())
+            }
+        } else {
+            lat = lerp(prev.lat, active.lat, easedT.toDouble())
+            lon = lerpShortestLon(prev.lon, active.lon, easedT.toDouble())
+        }
 
         val distKm = InAppDecisionEngine.haversineKm(prev.lat, prev.lon, active.lat, active.lon)
         val dipDepth = when {
             active.sceneType == SceneType.BLANK_PAUSE || active.sceneType == SceneType.TEXT_TITLE_CARD -> 0f
+            active.vehicleType == VehicleType.MISSILE -> 3.8f
             active.transition == TransitionStyle.CINEMATIC_ARC ->
                 (ln(distKm.coerceAtLeast(10.0)) * 0.75).toFloat().coerceIn(0.4f, 5.5f)
             active.transition == TransitionStyle.BEAT_SNAP -> 1.4f
@@ -176,7 +194,12 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             .toFloat()
             .coerceIn(0f, 55f)
 
-        return CameraState(lat, lon, zoom, bearing, tilt, idx, sceneProgress, beatEnergy)
+        // Micro camera shake during missile detonation impact
+        val impactShake = if ((active.impactCraterFire || active.vehicleType == VehicleType.MISSILE) && rawTransT in 0.76f..0.90f) {
+            sin((timeMs / 28.0)).toFloat() * 0.45f * (1f - (rawTransT - 0.76f) / 0.14f)
+        } else 0f
+
+        return CameraState(lat + impactShake, lon + impactShake, zoom, bearing, tilt, idx, sceneProgress, beatEnergy)
     }
 
     fun renderFrame(
@@ -358,6 +381,18 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
 
         // 8. Active Destination Pin & GeoLayers Callout (skip midpoint pin if dual overview has country labels)
         if (activeScene != null && activeScene.sceneType != SceneType.TEXT_TITLE_CARD && activeScene.dualMarchUnits.isEmpty()) {
+            if (activeScene.impactCraterFire && (sceneIdx == 0 || activeScene.sceneType != SceneType.ROUTE_JOURNEY)) {
+                val impactT = ((cam.sceneProgress - 0.25f) / 0.35f).coerceIn(0f, 1f)
+                if (impactT > 0.01f) {
+                    drawImpactCraterAndFire(
+                        canvas = canvas,
+                        x = projectX(activeScene.lon),
+                        y = projectY(activeScene.lat),
+                        impactT = impactT,
+                        timeMs = timeMs
+                    )
+                }
+            }
             val appear = (localTimeMs / 450f).coerceIn(0f, 1f)
             drawScenePinAndLabel(
                 canvas = canvas,
@@ -632,9 +667,19 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         val x2 = x1 + targetDeltaX.toFloat()
         val y2 = projectY(to.lat)
 
-        val emergeMode = to.emergeOriginFromMap || to.vehicleType == VehicleType.ARMY || to.vehicleType == VehicleType.PEOPLE
+        val isMissile = to.vehicleType == VehicleType.MISSILE
+        val isGroundMarch = to.vehicleType == VehicleType.ARMY || to.vehicleType == VehicleType.PEOPLE
+        val emergeMode = (to.emergeOriginFromMap || isGroundMarch) && !isMissile
+
         val riseT = if (emergeMode) (progress / 0.24f).coerceIn(0f, 1f) else 1f
-        val walkT = if (emergeMode) ((progress - 0.18f) / 0.82f).coerceIn(0f, 1f) else progress
+        val rawAdvanceT = when {
+            isMissile -> (progress / 0.76f).coerceIn(0f, 1f)
+            emergeMode -> ((progress - 0.18f) / 0.82f).coerceIn(0f, 1f)
+            else -> progress
+        }
+        // Safe Zone Stop for marching squads: halt at 78% standoff BEFORE entering destination country!
+        val safeCap = if (isGroundMarch) 0.78f else 1.0f
+        val walkT = (rawAdvanceT * safeCap).coerceIn(0f, safeCap)
 
         // Expanding spawn portal ring on the origin country map while squad rises up
         if (emergeMode && progress < 0.36f) {
@@ -644,17 +689,25 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         val midX = (x1 + x2) * 0.5f
         val midY = (y1 + y2) * 0.5f
         val distPx = sqrt((x2 - x1).pow(2) + (y2 - y1).pow(2))
-        val isAerial = to.vehicleType == VehicleType.AIRPLANE || to.vehicleType == VehicleType.DRONE
-        val isGroundMarch = to.vehicleType == VehicleType.ARMY || to.vehicleType == VehicleType.PEOPLE
+        val isAerial = to.vehicleType == VehicleType.AIRPLANE || to.vehicleType == VehicleType.DRONE || isMissile
         val curveLift = when {
+            isMissile -> (distPx * 0.42f).coerceIn(48f, 320f)
             isAerial -> (distPx * 0.25f).coerceIn(22f, 200f)
             isGroundMarch -> (distPx * 0.04f).coerceIn(4f, 28f)
             else -> (distPx * 0.08f).coerceIn(8f, 55f)
         }
-        val ctrlX = midX
-        val ctrlY = midY - curveLift
 
-        // Draw subtle ground shadow line for aerial routes
+        val wpLat = to.waypointLat
+        val wpLon = to.waypointLon
+        val (ctrlX, ctrlY) = if (isMissile && wpLat != null && wpLon != null) {
+            val wpX = x1 + (shortestLonDeltaNorm(from.lon, wpLon) * pixelsPerWorldWidth).toFloat()
+            val wpY = projectY(wpLat) - curveLift
+            (2f * wpX - 0.5f * (x1 + x2)) to (2f * wpY - 0.5f * (y1 + y2))
+        } else {
+            midX to (midY - curveLift)
+        }
+
+        // Draw subtle ground shadow line for aerial / missile routes
         if (isAerial) {
             strokePaint.color = 0x44000000
             strokePaint.strokeWidth = 3f
@@ -667,9 +720,12 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             )
         }
 
-        val effectivePathColor = to.borderColorHex ?: style.routeHex
+        val effectivePathColor = when {
+            isMissile -> 0xFFFF6D00.toInt()
+            else -> to.borderColorHex ?: style.routeHex
+        }
         reusablePath.reset()
-        val steps = 36
+        val steps = 40
         val activeSteps = (steps * walkT).toInt().coerceAtLeast(1)
         var headX = x1
         var headY = y1
@@ -689,11 +745,11 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         }
 
         if (walkT > 0.01f) {
-            routeGlowPaint.color = (effectivePathColor and 0x00FFFFFF) or ((90 + beatEnergy * 90).toInt() shl 24)
-            routeGlowPaint.strokeWidth = 10f + beatEnergy * 5f
+            routeGlowPaint.color = (effectivePathColor and 0x00FFFFFF) or ((110 + beatEnergy * 90).toInt() shl 24)
+            routeGlowPaint.strokeWidth = if (isMissile) 13f else 10f + beatEnergy * 5f
             canvas.drawPath(reusablePath, routeGlowPaint)
 
-            routePaint.color = effectivePathColor
+            routePaint.color = if (isMissile) 0xFFFFD600.toInt() else effectivePathColor
             routePaint.strokeWidth = if (isGroundMarch) 4f else 4.5f
             routePaint.pathEffect = if (routeStyle == RouteStyle.DASHED_TELEMETRY || isGroundMarch) {
                 DashPathEffect(floatArrayOf(12f, 10f), -(timeMs / 22f))
@@ -702,13 +758,44 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             routePaint.pathEffect = null
         }
 
+        // Draw Safe Zone Hold Barrier marker so squad stops cleanly outside target country!
+        if (isGroundMarch && walkT >= 0.35f) {
+            val invS = 1f - safeCap
+            val stopX = invS * invS * x1 + 2f * invS * safeCap * ctrlX + safeCap * safeCap * x2
+            val stopY = invS * invS * y1 + 2f * invS * safeCap * ctrlY + safeCap * safeCap * y2
+            val stopAngle = Math.toDegrees(atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())).toFloat()
+            drawSafeZoneHoldMarker(canvas, stopX, stopY, stopAngle, to.borderColorHex ?: style.accentHex)
+        }
+
         val angleDeg = if (walkT <= 0.02f) {
             Math.toDegrees(atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())).toFloat()
         } else {
             Math.toDegrees(atan2((headY - prevHeadY).toDouble(), (headX - prevHeadX).toDouble())).toFloat()
         }
 
-        if (isGroundMarch || progress < 0.99f) {
+        if (isMissile) {
+            if (progress < 0.77f) {
+                drawRouteVehicle(
+                    canvas = canvas,
+                    x = if (walkT <= 0.01f) x1 else headX,
+                    y = if (walkT <= 0.01f) y1 else headY,
+                    angleDeg = angleDeg,
+                    vehicle = VehicleType.MISSILE,
+                    style = style,
+                    teamColorHex = effectivePathColor,
+                    riseProgress = 1f,
+                    isWalking = true,
+                    beatEnergy = beatEnergy,
+                    timeMs = timeMs
+                )
+            }
+            if (progress >= 0.75f || to.impactCraterFire) {
+                if (progress >= 0.75f) {
+                    val impactT = ((progress - 0.75f) / 0.25f).coerceIn(0f, 1f)
+                    drawImpactCraterAndFire(canvas, x2, y2, impactT, timeMs)
+                }
+            }
+        } else if (isGroundMarch || progress < 0.99f) {
             drawRouteVehicle(
                 canvas = canvas,
                 x = if (walkT <= 0.01f) x1 else headX,
@@ -718,7 +805,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 style = style,
                 teamColorHex = to.borderColorHex ?: style.accentHex,
                 riseProgress = riseT,
-                isWalking = walkT > 0.01f && walkT < 0.99f,
+                isWalking = walkT > 0.01f && rawAdvanceT < 0.94f,
                 beatEnergy = beatEnergy,
                 timeMs = timeMs
             )
@@ -742,7 +829,10 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             val stagger = (idx * 0.08f).coerceAtMost(0.24f)
             val localP = ((sceneProgress - stagger) / (1f - stagger)).coerceIn(0f, 1f)
             val riseT = if (u.emergeFromMap) (localP / 0.25f).coerceIn(0f, 1f) else 1f
-            val walkT = if (u.emergeFromMap) ((localP - 0.18f) / 0.82f).coerceIn(0f, 1f) else localP
+            val rawWalkT = if (u.emergeFromMap) ((localP - 0.18f) / 0.82f).coerceIn(0f, 1f) else localP
+            // Safe Zone Stop: each opposing force halts at 41% standoff so neither invades the other country!
+            val safeCap = 0.41f
+            val walkT = (rawWalkT * safeCap).coerceIn(0f, safeCap)
 
             val x1 = projectWrappedX(u.originLon, centerMx, pixelsPerWorldWidth, width)
             val y1 = projectY(u.originLat)
@@ -761,15 +851,22 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             val ctrlX = (x1 + x2) * 0.5f
             val ctrlY = (y1 + y2) * 0.5f - (distPx * 0.05f).coerceIn(6f, 36f) + (if (idx % 2 == 1) 18f else -10f)
 
-            // Draw faint full planned route line so audience sees both sides' direction immediately
+            // Draw faint full planned route line up to Safe Zone perimeter
+            val invS = 1f - safeCap
+            val safeEndX = invS * invS * x1 + 2f * invS * safeCap * ctrlX + safeCap * safeCap * x2
+            val safeEndY = invS * invS * y1 + 2f * invS * safeCap * ctrlY + safeCap * safeCap * y2
+
             reusablePath.reset()
             reusablePath.moveTo(x1, y1)
-            reusablePath.quadTo(ctrlX, ctrlY, x2, y2)
+            reusablePath.quadTo((x1 + safeEndX) * 0.5f, (y1 + safeEndY) * 0.5f - 8f, safeEndX, safeEndY)
             strokePaint.color = (u.colorHex and 0x00FFFFFF) or 0x44000000
             strokePaint.strokeWidth = 2.4f
             strokePaint.pathEffect = DashPathEffect(floatArrayOf(8f, 10f), 0f)
             canvas.drawPath(reusablePath, strokePaint)
             strokePaint.pathEffect = null
+
+            val routeAngle = Math.toDegrees(atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())).toFloat()
+            drawSafeZoneHoldMarker(canvas, safeEndX, safeEndY, routeAngle, u.colorHex)
 
             // Draw active marched path up to walkT
             val steps = 32
@@ -803,7 +900,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             }
 
             val angleDeg = if (walkT <= 0.02f) {
-                Math.toDegrees(atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())).toFloat()
+                routeAngle
             } else {
                 Math.toDegrees(atan2((headY - prevY).toDouble(), (headX - prevX).toDouble())).toFloat()
             }
@@ -817,11 +914,24 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 style = style,
                 teamColorHex = u.colorHex,
                 riseProgress = riseT,
-                isWalking = walkT > 0.01f && walkT < 0.99f,
+                isWalking = walkT > 0.01f && rawWalkT < 0.94f,
                 beatEnergy = beatEnergy,
                 timeMs = timeMs + idx * 170L
             )
         }
+    }
+
+    private fun drawSafeZoneHoldMarker(canvas: Canvas, x: Float, y: Float, angleDeg: Float, colorHex: Int) {
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.rotate(angleDeg)
+        strokePaint.color = (colorHex and 0x00FFFFFF) or 0xAA000000.toInt()
+        strokePaint.strokeWidth = 2.6f
+        canvas.drawLine(0f, -20f, 0f, 20f, strokePaint)
+        strokePaint.color = 0xCCFFFFFF.toInt()
+        strokePaint.strokeWidth = 1.4f
+        canvas.drawLine(0f, -15f, 0f, 15f, strokePaint)
+        canvas.restore()
     }
 
     private fun drawMapEmergePortal(canvas: Canvas, x: Float, y: Float, colorHex: Int, riseT: Float) {
@@ -975,9 +1085,150 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 fillPaint.color = style.routeHex
                 canvas.drawCircle(0f, 0f, 4f, fillPaint)
             }
+            VehicleType.MISSILE -> {
+                val flicker = (sin(timeMs / 45.0).toFloat() * 0.25f + 1.0f)
+                // Exhaust fire plume behind missile (-X)
+                fillPaint.color = 0xCCFF6D00.toInt()
+                reusablePath.reset()
+                reusablePath.moveTo(-12f, -4.5f)
+                reusablePath.lineTo(-28f * flicker, 0f)
+                reusablePath.lineTo(-12f, 4.5f)
+                reusablePath.close()
+                canvas.drawPath(reusablePath, fillPaint)
+
+                fillPaint.color = 0xFFFFEA00.toInt()
+                reusablePath.reset()
+                reusablePath.moveTo(-12f, -2.5f)
+                reusablePath.lineTo(-21f * flicker, 0f)
+                reusablePath.lineTo(-12f, 2.5f)
+                reusablePath.close()
+                canvas.drawPath(reusablePath, fillPaint)
+
+                // Tail stabilizer fins
+                fillPaint.color = 0xFFD32F2F.toInt()
+                reusablePath.reset()
+                reusablePath.moveTo(-6f, -3.5f)
+                reusablePath.lineTo(-14f, -10f)
+                reusablePath.lineTo(-12f, -3.5f)
+                reusablePath.close()
+                canvas.drawPath(reusablePath, fillPaint)
+
+                reusablePath.reset()
+                reusablePath.moveTo(-6f, 3.5f)
+                reusablePath.lineTo(-14f, 10f)
+                reusablePath.lineTo(-12f, 3.5f)
+                reusablePath.close()
+                canvas.drawPath(reusablePath, fillPaint)
+
+                // Rocket body fuselage
+                fillPaint.color = 0xFFF8FAFC.toInt()
+                canvas.drawRoundRect(RectF(-12f, -4f, 8f, 4f), 2f, 2f, fillPaint)
+                // Red warhead nose cone pointing +X
+                fillPaint.color = 0xFFFF3B30.toInt()
+                reusablePath.reset()
+                reusablePath.moveTo(8f, -4f)
+                reusablePath.lineTo(19f, 0f)
+                reusablePath.lineTo(8f, 4f)
+                reusablePath.close()
+                canvas.drawPath(reusablePath, fillPaint)
+            }
             VehicleType.NONE, VehicleType.ARMY, VehicleType.PEOPLE -> {}
         }
         canvas.restore()
+    }
+
+    /**
+     * Draws an impact crater pit, blast cracks, shockwave flash, and animated burning flames & smoke
+     * when a missile or rocket strikes terrain ("ভূখণ্ডে গর্ত হয়ে যাবে বা আগুন ধরে যাবে").
+     */
+    private fun drawImpactCraterAndFire(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        impactT: Float,
+        timeMs: Long
+    ) {
+        val grow = easeOutBack((impactT * 2.5f).coerceIn(0f, 1f))
+        val craterR = 26f * grow
+
+        // 1. Expanding golden-white detonation shockwave ring
+        if (impactT < 0.55f) {
+            val waveP = (impactT / 0.55f).coerceIn(0f, 1f)
+            val waveR = 14f + waveP * 76f
+            val alpha = ((1f - waveP) * 230f).toInt().coerceIn(0, 230)
+            strokePaint.color = 0x00FF9100 or (alpha shl 24)
+            strokePaint.strokeWidth = 5f * (1f - waveP * 0.6f)
+            canvas.drawOval(RectF(x - waveR, y - waveR * 0.62f, x + waveR, y + waveR * 0.62f), strokePaint)
+        }
+
+        // 2. Scorched earth outer ring + jagged terrain crater pit
+        fillPaint.color = 0xCC3E2723.toInt()
+        canvas.drawOval(RectF(x - craterR * 1.45f, y - craterR * 0.9f, x + craterR * 1.45f, y + craterR * 0.9f), fillPaint)
+
+        // Radial fracture cracks around crater
+        strokePaint.color = 0xFF1A0F0A.toInt()
+        strokePaint.strokeWidth = 2.4f
+        for (k in 0 until 8) {
+            val ang = k * (PI / 4.0) + 0.2
+            val r1 = craterR * 0.7f
+            val r2 = craterR * (1.4f + (k % 2) * 0.35f)
+            canvas.drawLine(
+                x + (cos(ang) * r1).toFloat(),
+                y + (sin(ang) * r1 * 0.62).toFloat(),
+                x + (cos(ang) * r2).toFloat(),
+                y + (sin(ang) * r2 * 0.62).toFloat(),
+                strokePaint
+            )
+        }
+
+        // Deep burnt crater pit
+        fillPaint.color = 0xFF140B08.toInt()
+        canvas.drawOval(RectF(x - craterR, y - craterR * 0.6f, x + craterR, y + craterR * 0.6f), fillPaint)
+        strokePaint.color = 0xFFFF6D00.toInt()
+        strokePaint.strokeWidth = 2.2f
+        canvas.drawOval(RectF(x - craterR, y - craterR * 0.6f, x + craterR, y + craterR * 0.6f), strokePaint)
+
+        // 3. Animated drifting smoke puffs
+        for (s in 0 until 4) {
+            val phase = ((timeMs / 900.0) + s * 0.25) % 1.0
+            val sx = x + sin(phase * 6.0 + s).toFloat() * 12f
+            val sy = y - 16f - phase.toFloat() * 44f
+            val sAlpha = ((1.0 - phase) * 140.0).toInt().coerceIn(0, 140)
+            fillPaint.color = 0x00475569 or (sAlpha shl 24)
+            canvas.drawCircle(sx, sy, 8f + phase.toFloat() * 14f, fillPaint)
+        }
+
+        // 4. Multi-layered flickering flames ("আগুন ধরে যাবে")
+        val f1 = sin(timeMs / 85.0).toFloat() * 4f
+        val f2 = cos(timeMs / 65.0).toFloat() * 3.5f
+
+        // Outer crimson flame
+        fillPaint.color = 0xE6FF3B30.toInt()
+        reusablePath.reset()
+        reusablePath.moveTo(x - 18f * grow, y)
+        reusablePath.quadTo(x - 16f, y - 24f - f1, x - 4f, y - 40f * grow - f2)
+        reusablePath.quadTo(x + 6f, y - 52f * grow + f1, x + 12f, y - 28f * grow - f2)
+        reusablePath.quadTo(x + 22f, y - 18f, x + 18f * grow, y)
+        reusablePath.close()
+        canvas.drawPath(reusablePath, fillPaint)
+
+        // Middle bright orange flame
+        fillPaint.color = 0xF2FF9100.toInt()
+        reusablePath.reset()
+        reusablePath.moveTo(x - 12f * grow, y)
+        reusablePath.quadTo(x - 8f, y - 22f + f2, x + f1 * 0.5f, y - 34f * grow + f1)
+        reusablePath.quadTo(x + 12f, y - 18f, x + 12f * grow, y)
+        reusablePath.close()
+        canvas.drawPath(reusablePath, fillPaint)
+
+        // Inner hot yellow-white core
+        fillPaint.color = 0xFFFFEA00.toInt()
+        reusablePath.reset()
+        reusablePath.moveTo(x - 6f * grow, y)
+        reusablePath.quadTo(x - 3f, y - 14f - f1, x, y - 22f * grow + f2)
+        reusablePath.quadTo(x + 6f, y - 12f, x + 6f * grow, y)
+        reusablePath.close()
+        canvas.drawPath(reusablePath, fillPaint)
     }
 
     /**
@@ -1147,10 +1398,11 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
     ) {
         val x = projectX(scene.lon)
         val y = projectY(scene.lat)
+        val effectiveAccent = scene.borderColorHex ?: style.accentHex
         val pulseRadius = 18f + ((timeMs % 1200L) / 1200f) * 24f + beatEnergy * 10f
 
-        strokePaint.color = (style.accentHex and 0x00FFFFFF) or ((190 * appearProgress).toInt() shl 24)
-        strokePaint.strokeWidth = 2.6f
+        strokePaint.color = (effectiveAccent and 0x00FFFFFF) or ((190 * appearProgress).toInt() shl 24)
+        strokePaint.strokeWidth = if (scene.borderColorHex != null) 3.4f else 2.6f
         when (scene.markerStyle) {
             MarkerStyle.PULSE_PIN, MarkerStyle.RADAR_RING -> {
                 canvas.drawCircle(x, y, pulseRadius, strokePaint)
@@ -1169,8 +1421,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             }
         }
 
-        val pinColor = scene.borderColorHex ?: style.accentHex
-        fillPaint.color = pinColor
+        fillPaint.color = effectiveAccent
         canvas.drawCircle(x, y, 7.5f * appearProgress, fillPaint)
         fillPaint.color = 0xFFFFFFFF.toInt()
         canvas.drawCircle(x, y, 3.2f * appearProgress, fillPaint)
@@ -1198,14 +1449,20 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         canvas.drawRoundRect(rect, 12f, 12f, fillPaint)
         fillPaint.alpha = 255
 
-        strokePaint.color = style.accentHex
-        strokePaint.strokeWidth = 1.8f
+        strokePaint.color = effectiveAccent
+        strokePaint.strokeWidth = if (scene.borderColorHex != null) 2.4f else 1.8f
         canvas.drawRoundRect(rect, 12f, 12f, strokePaint)
 
         textPaint.color = style.labelTextHex
         canvas.drawText(title, boxLeft + 14f, boxTop + 26f, textPaint)
 
-        monoPaint.color = style.accentHex
+        if (scene.borderColorHex != null && scene.highlightCountry == null) {
+            strokePaint.color = effectiveAccent
+            strokePaint.strokeWidth = 3.0f
+            canvas.drawLine(boxLeft + 14f, boxTop + 30f, boxLeft + 14f + titleW * appearProgress, boxTop + 30f, strokePaint)
+        }
+
+        monoPaint.color = effectiveAccent
         canvas.drawText(sub, boxLeft + 14f, boxTop + 45f, monoPaint)
     }
 

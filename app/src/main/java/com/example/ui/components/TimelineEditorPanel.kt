@@ -572,6 +572,14 @@ fun TimelineEditorPanel(
                                 onUpdateScene(selectedScene.copy(emergeOriginFromMap = !selectedScene.emergeOriginFromMap))
                             }
                         )
+
+                        HudToggleRow(
+                            label = "Ground Crater & Fire Impact (গর্ত ও আগুন)",
+                            checked = selectedScene.impactCraterFire,
+                            onToggle = {
+                                onUpdateScene(selectedScene.copy(impactCraterFire = !selectedScene.impactCraterFire))
+                            }
+                        )
                     }
                 }
             }

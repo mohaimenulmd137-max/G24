@@ -86,6 +86,11 @@ class ProjectStorage(private val context: Context) {
                 if (s.borderColorHex != null) put("borderColorHex", s.borderColorHex)
                 put("borderDrawSpeedSlow", s.borderDrawSpeedSlow)
                 put("emergeOriginFromMap", s.emergeOriginFromMap)
+                put("impactCraterFire", s.impactCraterFire)
+                if (s.waypointLat != null && s.waypointLon != null) {
+                    put("waypointLat", s.waypointLat)
+                    put("waypointLon", s.waypointLon)
+                }
                 val extraArr = JSONArray()
                 s.extraHighlightCountries.forEach { layer ->
                     extraArr.put(JSONObject().apply {
@@ -207,6 +212,9 @@ class ProjectStorage(private val context: Context) {
                     borderColorHex = if (hasBorderColor) s.optInt("borderColorHex") else null,
                     borderDrawSpeedSlow = s.optBoolean("borderDrawSpeedSlow", false),
                     emergeOriginFromMap = s.optBoolean("emergeOriginFromMap", false),
+                    impactCraterFire = s.optBoolean("impactCraterFire", false),
+                    waypointLat = if (s.has("waypointLat")) s.optDouble("waypointLat") else null,
+                    waypointLon = if (s.has("waypointLon")) s.optDouble("waypointLon") else null,
                     extraHighlightCountries = extraLayers,
                     dualMarchUnits = marchUnits,
                     accentColorHex = s.optInt("accentColorHex", 0xFF00E5FF.toInt())

@@ -13,9 +13,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 100% On-Device Auto-Adaptive Learning & Custom Knowledge Memory.
- * Learns from user edits, stores taught places/aliases, stores taught natural-language
- * command/color rules, and supports portable JSON Export/Import backup across phones.
+ * 100% On-Device Manual Knowledge Dictionary (Auto-Learning Disabled).
+ * Stores ONLY places/aliases and command rules explicitly taught by the user,
+ * and supports portable JSON Export/Import backup across phones.
+ * Automatic preference learning from edits or runs is permanently disabled.
  */
 class AdaptivePreferenceEngine(context: Context) {
 
@@ -68,7 +69,6 @@ class AdaptivePreferenceEngine(context: Context) {
             .filterNot { it.nameEn.equals(cleanEn, ignoreCase = true) }
         val updated = listOf(entry) + current
         saveLearnedPlaces(updated.take(200))
-        incrementExperience()
         _snapshot.value = loadSnapshot()
     }
 
@@ -84,7 +84,6 @@ class AdaptivePreferenceEngine(context: Context) {
             .filterNot { it.phrase.equals(clean, ignoreCase = true) }
         val updated = listOf(LearnedRule(clean, intentTag)) + current
         saveLearnedRules(updated.take(150))
-        incrementExperience()
         _snapshot.value = loadSnapshot()
     }
 
@@ -95,35 +94,15 @@ class AdaptivePreferenceEngine(context: Context) {
     }
 
     fun recordStylePreference(style: MapStyle) {
-        val key = "style_votes_${style.name}"
-        prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply()
-        incrementExperience()
-        _snapshot.value = loadSnapshot()
+        // Auto-learning disabled: do not alter future defaults automatically
     }
 
     fun recordSceneEditLearning(scene: AnimationScene) {
-        val editor = prefs.edit()
-        val vKey = "vehicle_votes_${scene.vehicleType.name}"
-        editor.putInt(vKey, prefs.getInt(vKey, 0) + 1)
-
-        val eKey = "easing_votes_${scene.easingCurve.name}"
-        editor.putInt(eKey, prefs.getInt(eKey, 0) + 1)
-
-        val curTilt = prefs.getFloat("preferred_tilt", 24f)
-        val updatedTilt = curTilt * 0.7f + scene.tiltDegrees.coerceIn(0f, 55f) * 0.3f
-        editor.putFloat("preferred_tilt", updatedTilt)
-
-        scene.mapStyleOverride?.let { st ->
-            val sKey = "style_votes_${st.name}"
-            editor.putInt(sKey, prefs.getInt(sKey, 0) + 1)
-        }
-        editor.apply()
-        _snapshot.value = loadSnapshot()
+        // Auto-learning disabled: do not alter future defaults automatically
     }
 
     fun recordGenerationRun() {
-        incrementExperience()
-        _snapshot.value = loadSnapshot()
+        // Auto-learning disabled: do not track automatic experience runs
     }
 
     fun exportMemoryJson(): String {
@@ -174,13 +153,6 @@ class AdaptivePreferenceEngine(context: Context) {
             }
             saveLearnedRules(existingRules.take(150))
 
-            val ed = prefs.edit()
-            val exp = maxOf(prefs.getInt("experience_count", 0), root.optInt("experienceCount", 1))
-            ed.putInt("experience_count", exp)
-            val tilt = root.optDouble("preferredTiltDegrees", 24.0).toFloat().coerceIn(0f, 55f)
-            ed.putFloat("preferred_tilt", tilt)
-            ed.apply()
-
             _snapshot.value = loadSnapshot()
             true
         }.getOrElse { false }
@@ -189,10 +161,6 @@ class AdaptivePreferenceEngine(context: Context) {
     fun clearAllMemory() {
         prefs.edit().clear().apply()
         _snapshot.value = loadSnapshot()
-    }
-
-    private fun incrementExperience() {
-        prefs.edit().putInt("experience_count", prefs.getInt("experience_count", 0) + 1).apply()
     }
 
     private fun saveLearnedPlaces(list: List<PlaceEntry>) {
@@ -261,29 +229,30 @@ class AdaptivePreferenceEngine(context: Context) {
             }
         }
 
-        val bestStyle = MapStyle.entries.maxByOrNull { prefs.getInt("style_votes_${it.name}", 0) }
-            ?.takeIf { prefs.getInt("style_votes_${it.name}", 0) > 0 }
-            ?: MapStyle.SATELLITE_HYBRID
-
-        val bestVehicle = VehicleType.entries.maxByOrNull { prefs.getInt("vehicle_votes_${it.name}", 0) }
-            ?.takeIf { prefs.getInt("vehicle_votes_${it.name}", 0) > 0 }
-            ?: VehicleType.AIRPLANE
-
-        val bestEasing = EasingCurve.entries.maxByOrNull { prefs.getInt("easing_votes_${it.name}", 0) }
-            ?.takeIf { prefs.getInt("easing_votes_${it.name}", 0) > 0 }
-            ?: EasingCurve.CINEMATIC_EASE
-
-        val tilt = prefs.getFloat("preferred_tilt", 24f).coerceIn(0f, 55f)
-        val count = prefs.getInt("experience_count", 0)
+        // Clear any legacy auto-learned votes/preferences so the app never alters behavior on its own
+        val cleanup = prefs.edit()
+        var needsCleanup = false
+        for (key in prefs.all.keys) {
+            if (key.startsWith("style_votes_") ||
+                key.startsWith("vehicle_votes_") ||
+                key.startsWith("easing_votes_") ||
+                key == "preferred_tilt" ||
+                key == "experience_count"
+            ) {
+                cleanup.remove(key)
+                needsCleanup = true
+            }
+        }
+        if (needsCleanup) cleanup.apply()
 
         return AdaptiveMemorySnapshot(
             learnedPlaces = places,
             learnedRules = rules,
-            preferredStyle = bestStyle,
-            preferredVehicle = bestVehicle,
-            preferredEasing = bestEasing,
-            preferredTiltDegrees = tilt,
-            experienceCount = count
+            preferredStyle = MapStyle.SATELLITE_HYBRID,
+            preferredVehicle = VehicleType.AIRPLANE,
+            preferredEasing = EasingCurve.CINEMATIC_EASE,
+            preferredTiltDegrees = 24f,
+            experienceCount = 0
         )
     }
 }

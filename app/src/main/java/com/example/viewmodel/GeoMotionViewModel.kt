@@ -232,7 +232,6 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         _currentTimeMs.value = if (targetSceneIdx > 0) {
             result.project.sceneStartTimeMs(targetSceneIdx)
         } else 0L
-        adaptiveEngine.recordGenerationRun()
         audioEngine.prepareAudio(result.project.audioTrack)
         persistCurrentProject()
         startPlayback()
@@ -378,17 +377,16 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearLearnedMemory() {
         adaptiveEngine.clearAllMemory()
-        _statusToast.value = "Smart Brain Memory রিসেট করা হয়েছে।"
+        _statusToast.value = "শেখানো স্থান ও নিয়ম রিসেট করা হয়েছে।"
     }
 
     fun addPlaceScene(place: PlaceEntry, asCountryHighlight: Boolean = false) {
-        val isCountry = asCountryHighlight || (place.category == "Country" && WorldAtlasData.findCountryHighlight(place.nameEn) != null)
+        val isCountry = asCountryHighlight && WorldAtlasData.findCountryHighlight(place.nameEn) != null
         val sceneType = when {
             isCountry -> SceneType.COUNTRY_HIGHLIGHT
             _project.value.scenes.isEmpty() -> SceneType.FLY_TO_PLACE
             else -> SceneType.ROUTE_JOURNEY
         }
-        val mem = adaptiveEngine.snapshot.value
         addSceneInternal(
             AnimationScene(
                 sceneType = sceneType,
@@ -397,9 +395,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 lat = place.lat,
                 lon = place.lon,
                 zoom = place.defaultZoom,
-                tiltDegrees = mem.preferredTiltDegrees,
-                easingCurve = mem.preferredEasing,
-                vehicleType = mem.preferredVehicle,
+                tiltDegrees = 24f,
                 durationMs = 4_000L,
                 transitionMs = 1_500L,
                 highlightCountry = if (isCountry) place.nameEn else null,
@@ -414,7 +410,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         lat: Double,
         lon: Double,
         zoom: Float = 12f,
-        tiltDegrees: Float = adaptiveEngine.snapshot.value.preferredTiltDegrees
+        tiltDegrees: Float = 24f
     ) {
         addSceneInternal(
             AnimationScene(
@@ -504,7 +500,6 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
         val list = current.scenes.map { if (it.id == clean.id) clean else it }
         _project.value = current.copy(scenes = list, lastModifiedMs = System.currentTimeMillis())
-        adaptiveEngine.recordSceneEditLearning(clean)
         persistCurrentProject()
     }
 
@@ -562,7 +557,6 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
             scenes = updatedScenes,
             lastModifiedMs = System.currentTimeMillis()
         )
-        adaptiveEngine.recordStylePreference(style)
         persistCurrentProject()
     }
 

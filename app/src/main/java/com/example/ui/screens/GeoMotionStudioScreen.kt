@@ -178,6 +178,11 @@ fun GeoMotionStudioScreen(
             scope.launch { snackbarHostState.showSnackbar("Voice input unavailable on this device — type your prompt above!") }
             return
         }
+        if (isListeningVoice) {
+            isListeningVoice = false
+            runCatching { speechRecognizer.stopListening() }
+            return
+        }
         isListeningVoice = true
         speechRecognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -191,8 +196,13 @@ fun GeoMotionStudioScreen(
             }
             override fun onResults(results: Bundle?) {
                 isListeningVoice = false
-                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (!spoken.isNullOrBlank()) viewModel.generateFromPrompt(spoken)
+                val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val best = com.example.engine.InAppDecisionEngine.chooseBestVoiceTranscript(
+                    candidates = candidates,
+                    extraPlaces = adaptiveMemory.learnedPlaces,
+                    learnedRules = adaptiveMemory.learnedRules
+                )
+                if (best.isNotBlank()) viewModel.generateFromPrompt(best)
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
@@ -203,6 +213,8 @@ fun GeoMotionStudioScreen(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
         speechRecognizer.startListening(intent)

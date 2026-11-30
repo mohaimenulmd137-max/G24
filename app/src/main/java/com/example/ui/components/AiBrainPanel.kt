@@ -91,10 +91,10 @@ fun AiBrainPanel(
     modifier: Modifier = Modifier
 ) {
     val quickIdeas = listOf(
+        "জাপান থেকে একটা মিসাইল রকেট আকাশ পথ দিয়ে আমেরিকার উপর দিয়ে আফ্রিকায় পড়ে ভূখণ্ডে গর্ত হয়ে আগুন ধরে যাবে ১০ সেকেন্ড",
         "ভারতের মানচিত্র দেখাও তারপর ভারতের মানচিত্র থেকে সেনাবাহিনী আমেরিকার দিকে হাঁটতে থাকবে তারপর আমেরিকার ম্যাপ দেখাও তারপর আমেরিকার থেকে সেনাবাহিনী উঠে হাঁটতে থাকবে তারপর দুজনের প্রস্তুতি ক্যামেরায় দেখাও",
         "জাপান লাল কালি দিয়ে আস্তে আস্তে আঁকো ১০ সেকেন্ড তারপর আফগানিস্তান নীল ৩ সেকেন্ড তারপর এই দুটো মানচিত্র দেখাও তারপর জাপান থেকে আফগানিস্তান বিমান যাবে",
-        "প্রথমে বাংলাদেশ ৫ মিনিট ২ সেকেন্ড তারপর ২ সেকেন্ড কিছু দেখাবে না তারপর ঢাকা থেকে দুবাই স্যাটেলাইট ১০ সেকেন্ড",
-        "Bangladesh green 5s then India red 5s then show both 5s"
+        "আমরা প্রথমে কুয়েতে যাব কুয়েতে যাওয়ার পরে কুরিয়ার দের রাজধানী লাল কালি দিয়ে"
     )
 
     Column(
@@ -427,26 +427,26 @@ fun AiBrainPanel(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.School,
-                            contentDescription = "Smart Brain Memory",
+                            contentDescription = "Custom Places and Rules",
                             tint = GpsEmerald,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Smart Brain Memory (অটো-লার্নিং ও ট্রেনিং)",
+                            text = "Custom Places & Rules (ম্যানুয়াল শব্দ ও স্থান)",
                             style = MaterialTheme.typography.titleSmall,
                             color = GpsEmerald
                         )
                     }
                     Text(
-                        text = "${adaptiveMemory.experienceCount} exp",
+                        text = "Auto-Learning বন্ধ",
                         style = MaterialTheme.typography.labelSmall,
                         color = RouteAmber
                     )
                 }
 
                 Text(
-                    text = "পছন্দের স্টাইল: ${adaptiveMemory.preferredStyle.bengaliName} • যানবাহন: ${adaptiveMemory.preferredVehicle.bengaliName} • 3D টিল্ট: ${adaptiveMemory.preferredTiltDegrees.toInt()}° • শেখানো স্থান: ${adaptiveMemory.learnedPlaces.size}টি • নিয়ম: ${adaptiveMemory.learnedRules.size}টি",
+                    text = "নিজে নিজে শেখা বাতিল করা হয়েছে — অ্যাপ কেবল আপনার নির্দেশমতোই কাজ করবে। ম্যানুয়াল স্থান: ${adaptiveMemory.learnedPlaces.size}টি • নিয়ম: ${adaptiveMemory.learnedRules.size}টি",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -553,6 +553,8 @@ fun TeachPlaceDialog(
             "VEHICLE_DRONE" to "ড্রোন (Drone)",
             "VEHICLE_ARMY" to "সেনাবাহিনী (Army Squad)",
             "VEHICLE_PEOPLE" to "মানুষজন / দলবল (People)",
+            "VEHICLE_MISSILE" to "মিসাইল / রকেট (Missile)",
+            "MISSILE_IMPACT" to "ভূখণ্ডে গর্ত ও আগুন (Impact)",
             "EMERGE_FROM_MAP" to "ম্যাপ থেকে উঠে হাঁটবে",
             "DUAL_PREPARATION_CAM" to "দুজনের প্রস্তুতি একসাথে দেখাও",
             "BLANK_PAUSE" to "কিছু দেখাবে না (Pause)"
