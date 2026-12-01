@@ -1,17 +1,26 @@
 package com.example.data
 
 import android.content.Context
+import com.example.model.ActionSpeed
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.AudioTrackInfo
+import com.example.model.CameraFocusMode
 import com.example.model.EasingCurve
 import com.example.model.GpsPoint
+import com.example.model.HighlightStyle
 import com.example.model.HighlightedCountryLayer
+import com.example.model.LaunchPattern
+import com.example.model.MapCalloutOverlay
 import com.example.model.MapStyle
 import com.example.model.MarchingUnitLayer
 import com.example.model.MarkerStyle
+import com.example.model.RangeRingOverlay
 import com.example.model.RouteStyle
 import com.example.model.SceneType
+import com.example.data.StatMetric
+import com.example.model.TrailDirection
+import com.example.model.TrailLineStyle
 import com.example.model.TransitionStyle
 import com.example.model.VehicleType
 import com.example.model.VideoProject
@@ -116,6 +125,45 @@ class ProjectStorage(private val context: Context) {
                 }
                 put("dualMarchUnits", marchArr)
                 put("accentColorHex", s.accentColorHex)
+                put("borderWidthPx", s.borderWidthPx.toDouble())
+                put("pinCount", s.pinCount)
+                put("dimSurroundings", s.dimSurroundings)
+                put("followActionCamera", s.followActionCamera)
+                put("cameraFocusMode", s.cameraFocusMode.name)
+                put("trailLineStyle", s.trailLineStyle.name)
+                put("trailDirection", s.trailDirection.name)
+                put("highlightStyle", s.highlightStyle.name)
+                put("actionSpeed", s.actionSpeed.name)
+                put("missileCount", s.missileCount)
+                put("launchPattern", s.launchPattern.name)
+                put("impactSmokeEnabled", s.impactSmokeEnabled)
+                put("impactCameraShake", s.impactCameraShake)
+                put("comparisonCountries", JSONArray(s.comparisonCountries))
+                put("comparisonMetrics", JSONArray(s.comparisonMetrics.map { it.name }))
+                if (s.startYear != null) put("startYear", s.startYear)
+                if (s.endYear != null) put("endYear", s.endYear)
+                s.calloutOverlay?.let { c ->
+                    put("calloutOverlay", JSONObject().apply {
+                        put("text", c.text)
+                        if (c.targetLat != null) put("targetLat", c.targetLat)
+                        if (c.targetLon != null) put("targetLon", c.targetLon)
+                        put("isAlert", c.isAlert)
+                        put("colorHex", c.colorHex)
+                    })
+                }
+                s.rangeRing?.let { r ->
+                    put("rangeRing", JSONObject().apply {
+                        put("centerName", r.centerName)
+                        put("centerLat", r.centerLat)
+                        put("centerLon", r.centerLon)
+                        put("radiusKm", r.radiusKm)
+                        put("colorHex", r.colorHex)
+                        put("showRadarSweep", r.showRadarSweep)
+                    })
+                }
+                if (s.blocBadgeTitle != null) put("blocBadgeTitle", s.blocBadgeTitle)
+                if (s.hookTitleText != null) put("hookTitleText", s.hookTitleText)
+                if (s.lowerThirdText != null) put("lowerThirdText", s.lowerThirdText)
             })
         }
         put("scenes", scArr)
@@ -217,7 +265,59 @@ class ProjectStorage(private val context: Context) {
                     waypointLon = if (s.has("waypointLon")) s.optDouble("waypointLon") else null,
                     extraHighlightCountries = extraLayers,
                     dualMarchUnits = marchUnits,
-                    accentColorHex = s.optInt("accentColorHex", 0xFF00E5FF.toInt())
+                    accentColorHex = s.optInt("accentColorHex", 0xFF00E5FF.toInt()),
+                    borderWidthPx = s.optDouble("borderWidthPx", 4.6).toFloat(),
+                    pinCount = s.optInt("pinCount", 1).coerceIn(1, 12),
+                    dimSurroundings = s.optBoolean("dimSurroundings", false),
+                    followActionCamera = s.optBoolean("followActionCamera", false),
+                    cameraFocusMode = runCatching { CameraFocusMode.valueOf(s.optString("cameraFocusMode", CameraFocusMode.AUTO.name)) }
+                        .getOrDefault(CameraFocusMode.AUTO),
+                    trailLineStyle = runCatching { TrailLineStyle.valueOf(s.optString("trailLineStyle", TrailLineStyle.CURVED.name)) }
+                        .getOrDefault(TrailLineStyle.CURVED),
+                    trailDirection = runCatching { TrailDirection.valueOf(s.optString("trailDirection", TrailDirection.FORWARD.name)) }
+                        .getOrDefault(TrailDirection.FORWARD),
+                    highlightStyle = runCatching { HighlightStyle.valueOf(s.optString("highlightStyle", HighlightStyle.PULSE.name)) }
+                        .getOrDefault(HighlightStyle.PULSE),
+                    actionSpeed = runCatching { ActionSpeed.valueOf(s.optString("actionSpeed", ActionSpeed.NORMAL.name)) }
+                        .getOrDefault(ActionSpeed.NORMAL),
+                    missileCount = s.optInt("missileCount", 1).coerceIn(1, 30),
+                    launchPattern = runCatching { LaunchPattern.valueOf(s.optString("launchPattern", LaunchPattern.SEQUENTIAL.name)) }
+                        .getOrDefault(LaunchPattern.SEQUENTIAL),
+                    impactSmokeEnabled = s.optBoolean("impactSmokeEnabled", false),
+                    impactCameraShake = s.optBoolean("impactCameraShake", false),
+                    comparisonCountries = (s.optJSONArray("comparisonCountries") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).mapNotNull { idx -> arr.optString(idx, "").ifBlank { null } }
+                    },
+                    comparisonMetrics = (s.optJSONArray("comparisonMetrics") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).mapNotNull { idx ->
+                            runCatching { StatMetric.valueOf(arr.optString(idx, "")) }.getOrNull()
+                        }
+                    },
+                    startYear = if (s.has("startYear")) s.optInt("startYear") else null,
+                    endYear = if (s.has("endYear")) s.optInt("endYear") else null,
+                    calloutOverlay = s.optJSONObject("calloutOverlay")?.let { c ->
+                        val txt = c.optString("text", "").ifBlank { return@let null }
+                        MapCalloutOverlay(
+                            text = txt,
+                            targetLat = if (c.has("targetLat")) c.optDouble("targetLat") else null,
+                            targetLon = if (c.has("targetLon")) c.optDouble("targetLon") else null,
+                            isAlert = c.optBoolean("isAlert", false),
+                            colorHex = c.optInt("colorHex", 0xFFFF3B30.toInt())
+                        )
+                    },
+                    rangeRing = s.optJSONObject("rangeRing")?.let { r ->
+                        RangeRingOverlay(
+                            centerName = r.optString("centerName", ""),
+                            centerLat = r.optDouble("centerLat", 0.0),
+                            centerLon = r.optDouble("centerLon", 0.0),
+                            radiusKm = r.optDouble("radiusKm", 1500.0),
+                            colorHex = r.optInt("colorHex", 0xFFFF3B30.toInt()),
+                            showRadarSweep = r.optBoolean("showRadarSweep", true)
+                        )
+                    },
+                    blocBadgeTitle = s.optString("blocBadgeTitle", "").ifBlank { null },
+                    hookTitleText = s.optString("hookTitleText", "").ifBlank { null },
+                    lowerThirdText = s.optString("lowerThirdText", "").ifBlank { null }
                 )
             )
         }

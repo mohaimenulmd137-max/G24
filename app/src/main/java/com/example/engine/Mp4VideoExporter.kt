@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -60,8 +61,6 @@ class Mp4VideoExporter(
         resolution: ExportResolution = ExportResolution.HD_720P,
         onProgress: (Float, String) -> Unit
     ): ExportOutput = withContext(Dispatchers.Default) {
-        val width = ((project.aspectRatio.widthPx * resolution.scaleFactor).toInt() / 16) * 16
-        val height = ((project.aspectRatio.heightPx * resolution.scaleFactor).toInt() / 16) * 16
         val safeFps = fps.coerceIn(10, 30)
         val durationMs = project.totalDurationMs.coerceIn(1_000L, 3_600_000L)
         val totalFrames = ((durationMs / 1000.0) * safeFps).toInt().coerceAtLeast(safeFps)
@@ -74,7 +73,11 @@ class Mp4VideoExporter(
 
         // 1. Preload real map tiles along the route so exported frames show real Satellite/Street imagery
         onProgress(0.02f, "Caching real map tiles...")
-        tileEngine.preloadProjectTiles(project, onProgress)
+        tileEngine.preloadProjectTiles(
+            project = project,
+            onProgress = onProgress,
+            tileZoomBoost = if (resolution == ExportResolution.UHD_4K) 1 else 0
+        )
         coroutineContext.ensureActive()
 
         // 2. Pre-encode one loop cycle of audio (max 3 min cycle) -> O(1) RAM even for 1-hour video!
@@ -87,21 +90,89 @@ class Mp4VideoExporter(
             }.getOrNull()
         }
 
-        onProgress(0.18f, "Initializing H.264 encoder (${width}x${height} @ ${safeFps}fps)...")
-        val bitRate = when (resolution) {
-            ExportResolution.FAST_540P -> 2_200_000
-            ExportResolution.HD_720P -> 3_800_000
-            ExportResolution.FHD_1080P -> 6_500_000
+        // 3. Negotiate hardware/platform video encoder (supports 4K AVC/HEVC with safe fallback)
+        val candidateResolutions = buildList {
+            add(resolution)
+            if (resolution == ExportResolution.UHD_4K) {
+                add(ExportResolution.FHD_1080P)
+                add(ExportResolution.HD_720P)
+            }
         }
-        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
-            setInteger(MediaFormat.KEY_FRAME_RATE, safeFps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+        val candidateMimes = if (resolution == ExportResolution.UHD_4K) {
+            listOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC)
+        } else {
+            listOf(MediaFormat.MIMETYPE_VIDEO_AVC)
         }
 
-        val videoCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        videoCodec.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        var negotiatedWidth = ((project.aspectRatio.widthPx * resolution.scaleFactor).toInt() / 16) * 16
+        var negotiatedHeight = ((project.aspectRatio.heightPx * resolution.scaleFactor).toInt() / 16) * 16
+        var negotiatedCodec: MediaCodec? = null
+        var codecLabel = "H.264"
+
+        val codecInfos = runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+        }.getOrDefault(emptyArray())
+
+        outer@ for (candRes in candidateResolutions) {
+            val candW = (((project.aspectRatio.widthPx * candRes.scaleFactor).toInt() / 16) * 16).coerceAtLeast(16)
+            val candH = (((project.aspectRatio.heightPx * candRes.scaleFactor).toInt() / 16) * 16).coerceAtLeast(16)
+            for (mime in candidateMimes) {
+                val bitRate = when (candRes) {
+                    ExportResolution.FAST_540P -> 2_200_000
+                    ExportResolution.HD_720P -> 3_800_000
+                    ExportResolution.FHD_1080P -> 6_500_000
+                    ExportResolution.UHD_4K -> if (mime == MediaFormat.MIMETYPE_VIDEO_HEVC) 16_000_000 else 22_000_000
+                }
+                val format = MediaFormat.createVideoFormat(mime, candW, candH).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, safeFps)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                }
+                val matchingEncoders = codecInfos.filter { info ->
+                    info.isEncoder &&
+                        info.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
+                        runCatching {
+                            info.getCapabilitiesForType(mime).videoCapabilities?.isSizeSupported(candW, candH) == true
+                        }.getOrDefault(false)
+                }
+                for (encoderInfo in matchingEncoders) {
+                    val trialCodec = runCatching {
+                        MediaCodec.createByCodecName(encoderInfo.name).apply {
+                            configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        }
+                    }.getOrNull()
+                    if (trialCodec != null) {
+                        negotiatedCodec = trialCodec
+                        negotiatedWidth = candW
+                        negotiatedHeight = candH
+                        codecLabel = if (mime == MediaFormat.MIMETYPE_VIDEO_HEVC) "HEVC" else "H.264"
+                        break@outer
+                    }
+                }
+            }
+        }
+
+        val width = negotiatedWidth
+        val height = negotiatedHeight
+        val videoCodec = negotiatedCodec ?: run {
+            val fallbackFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, when (resolution) {
+                    ExportResolution.FAST_540P -> 2_200_000
+                    ExportResolution.HD_720P -> 3_800_000
+                    ExportResolution.FHD_1080P -> 6_500_000
+                    ExportResolution.UHD_4K -> 22_000_000
+                })
+                setInteger(MediaFormat.KEY_FRAME_RATE, safeFps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            }
+            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
+        }
+
+        onProgress(0.18f, "Initializing $codecLabel encoder (${width}x${height} @ ${safeFps}fps)...")
         val inputSurface = videoCodec.createInputSurface()
         videoCodec.start()
 

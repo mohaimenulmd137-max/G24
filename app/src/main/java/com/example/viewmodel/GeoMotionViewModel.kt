@@ -23,6 +23,7 @@ import com.example.model.MapStyle
 import com.example.model.MarkerStyle
 import com.example.model.RouteStyle
 import com.example.model.SceneType
+import com.example.model.TimelineCommandAction
 import com.example.model.TransitionStyle
 import com.example.model.VideoProject
 import com.example.service.ExportForegroundService
@@ -96,6 +97,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     private val _stepByStepMode = MutableStateFlow(false)
     val stepByStepMode: StateFlow<Boolean> = _stepByStepMode.asStateFlow()
 
+    private val undoStack = ArrayDeque<VideoProject>()
     private var playbackJob: Job? = null
 
     init {
@@ -203,6 +205,53 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         _stepByStepMode.value = !_stepByStepMode.value
     }
 
+    private fun pushUndoSnapshot(snapshot: VideoProject) {
+        if (undoStack.size >= 20) {
+            undoStack.removeFirst()
+        }
+        undoStack.addLast(snapshot)
+    }
+
+    fun undoLastCommand() {
+        pausePlayback()
+        _manualCamera.value = null
+        if (undoStack.isNotEmpty()) {
+            val restored = undoStack.removeLast()
+            _project.value = restored
+            _selectedSceneId.value = restored.scenes.firstOrNull()?.id
+            _currentTimeMs.value = 0L
+            audioEngine.prepareAudio(restored.audioTrack)
+            persistCurrentProject()
+            _statusToast.value = "আগের ধাপে ফিরে যাওয়া হয়েছে (Undo)"
+        } else if (_project.value.scenes.size > 1) {
+            val popped = _project.value.scenes.dropLast(1)
+            _project.value = _project.value.copy(scenes = popped, lastModifiedMs = System.currentTimeMillis())
+            _selectedSceneId.value = popped.lastOrNull()?.id
+            _currentTimeMs.value = 0L
+            persistCurrentProject()
+            _statusToast.value = "সর্বশেষ দৃশ্য বাতিল করা হয়েছে"
+        } else {
+            _statusToast.value = "বাতিল করার মতো কোনো আগের ধাপ নেই"
+        }
+    }
+
+    fun clearAllScenes() {
+        pausePlayback()
+        _manualCamera.value = null
+        if (_project.value.scenes.isNotEmpty()) {
+            pushUndoSnapshot(_project.value)
+        }
+        _project.value = _project.value.copy(
+            title = "New GeoMotion Video",
+            scenes = emptyList(),
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        _selectedSceneId.value = null
+        _currentTimeMs.value = 0L
+        persistCurrentProject()
+        _statusToast.value = "ম্যাপ পরিষ্কার করা হয়েছে"
+    }
+
     fun generateFromPrompt(input: String = _promptText.value) {
         val text = input.trim()
         if (text.isEmpty()) {
@@ -213,28 +262,54 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         pausePlayback()
         _manualCamera.value = null
 
-        val prevCount = _project.value.scenes.size
+        val previousProject = _project.value
+        val prevCount = previousProject.scenes.size
         val result = InAppDecisionEngine.analyzeAndBuildProject(
             rawPrompt = text,
-            currentProject = _project.value,
-            audioTrack = _project.value.audioTrack,
+            currentProject = previousProject,
+            audioTrack = previousProject.audioTrack,
             learnedMemory = adaptiveEngine.snapshot.value,
             appendMode = _stepByStepMode.value
         )
-        _project.value = result.project
         _decisionReport.value = result.report
-        val targetSceneIdx = if (result.project.scenes.size > prevCount && prevCount > 0) {
-            prevCount
-        } else {
-            0
+
+        when (result.report.commandAction) {
+            TimelineCommandAction.UNDO_LAST -> {
+                undoLastCommand()
+                return
+            }
+            TimelineCommandAction.CLEAR_ALL -> {
+                if (previousProject.scenes.isNotEmpty()) {
+                    pushUndoSnapshot(previousProject)
+                }
+                _project.value = result.project
+                _selectedSceneId.value = null
+                _currentTimeMs.value = 0L
+                persistCurrentProject()
+                _statusToast.value = "ম্যাপ ও টাইমলাইন পরিষ্কার করা হয়েছে"
+                return
+            }
+            TimelineCommandAction.BUILD_OR_UPDATE -> {
+                if (previousProject.scenes.isNotEmpty()) {
+                    pushUndoSnapshot(previousProject)
+                }
+                _project.value = result.project
+                val targetSceneIdx = if (result.project.scenes.size > prevCount && prevCount > 0) {
+                    prevCount
+                } else {
+                    0
+                }
+                _selectedSceneId.value = result.project.scenes.getOrNull(targetSceneIdx)?.id
+                _currentTimeMs.value = if (targetSceneIdx > 0 && targetSceneIdx < result.project.scenes.size) {
+                    result.project.sceneStartTimeMs(targetSceneIdx)
+                } else 0L
+                audioEngine.prepareAudio(result.project.audioTrack)
+                persistCurrentProject()
+                if (result.project.scenes.isNotEmpty()) {
+                    startPlayback()
+                }
+            }
         }
-        _selectedSceneId.value = result.project.scenes.getOrNull(targetSceneIdx)?.id
-        _currentTimeMs.value = if (targetSceneIdx > 0) {
-            result.project.sceneStartTimeMs(targetSceneIdx)
-        } else 0L
-        audioEngine.prepareAudio(result.project.audioTrack)
-        persistCurrentProject()
-        startPlayback()
     }
 
     fun togglePlayPause() {
@@ -469,6 +544,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
             _statusToast.value = "সর্বোচ্চ ১ ঘন্টা (60:00) ভিডিও সীমা পূর্ণ হয়েছে"
             return
         }
+        pushUndoSnapshot(current)
         val cappedScene = newScene.copy(durationMs = newScene.durationMs.coerceAtMost(remainingBudget))
         val selectedIdx = current.scenes.indexOfFirst { it.id == _selectedSceneId.value }
         val mutable = current.scenes.toMutableList()
@@ -517,6 +593,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteScene(id: String) {
         val current = _project.value
         if (current.scenes.size <= 1) return
+        pushUndoSnapshot(current)
         val remaining = current.scenes.filterNot { it.id == id }
         _project.value = current.copy(scenes = remaining, lastModifiedMs = System.currentTimeMillis())
         if (_selectedSceneId.value == id) {

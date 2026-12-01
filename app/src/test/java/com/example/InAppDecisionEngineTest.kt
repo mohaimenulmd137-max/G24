@@ -1,16 +1,26 @@
 package com.example
 
+import com.example.data.CountryStatsCatalog
 import com.example.data.PlaceEntry
+import com.example.data.StatMetric
 import com.example.data.WorldAtlasData
 import com.example.data.WorldPlaces
 import com.example.engine.AdaptivePreferenceEngine
 import com.example.engine.InAppDecisionEngine
+import com.example.model.ActionSpeed
 import com.example.model.AspectRatioPreset
+import com.example.model.CameraFocusMode
+import com.example.model.HighlightStyle
+import com.example.model.LaunchPattern
 import com.example.model.MapStyle
 import com.example.model.SceneType
+import com.example.model.TimelineCommandAction
+import com.example.model.TrailDirection
+import com.example.model.TrailLineStyle
 import com.example.model.VehicleType
 import com.example.model.VideoProject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -445,5 +455,525 @@ class InAppDecisionEngineTest {
         assertEquals("Bangladesh", built.project.scenes.first().placeName)
         assertEquals(10_000L, built.project.scenes.first().durationMs)
         assertEquals(null, built.project.scenes.first().highlightCountry)
+    }
+
+    @Test
+    fun system1TrailPathUnderstandsStylesDirectionsSpeedsAndVehicles() {
+        val dashedShip = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ঢাকা থেকে লন্ডন ড্যাশড বাণিজ্যপথ জাহাজ দিয়ে ধীরে যাবে",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertEquals("London", dashedShip.placeName)
+        assertEquals(VehicleType.SHIP, dashedShip.vehicleType)
+        assertEquals(TrailLineStyle.DASHED, dashedShip.trailLineStyle)
+        assertEquals(ActionSpeed.SLOW, dashedShip.actionSpeed)
+
+        val glowingRoundTrip = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "জাপান থেকে দুবাই গ্লোইং ট্রেইল উভয় দিক যাতায়াত দ্রুত বিমান",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertEquals("Dubai", glowingRoundTrip.placeName)
+        assertEquals(VehicleType.AIRPLANE, glowingRoundTrip.vehicleType)
+        assertEquals(TrailLineStyle.GLOWING, glowingRoundTrip.trailLineStyle)
+        assertEquals(TrailDirection.ROUND_TRIP, glowingRoundTrip.trailDirection)
+        assertEquals(ActionSpeed.FAST, glowingRoundTrip.actionSpeed)
+
+        val solidReturnTrain = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "দিল্লি থেকে ঢাকা সলিড লাইন ফিরে আসা ট্রেন",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertEquals(VehicleType.TRAIN, solidReturnTrain.vehicleType)
+        assertEquals(TrailLineStyle.SOLID, solidReturnTrain.trailLineStyle)
+        assertEquals(TrailDirection.RETURN, solidReturnTrain.trailDirection)
+    }
+
+    @Test
+    fun system2CameraFocusZoomInResetDimAndFollowWorkAccurately() {
+        val spotlightFocus = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাকি সব ম্যাপ অন্ধকার করে বাংলাদেশে জুম ইন ফোকাস করো",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals("Bangladesh", spotlightFocus.placeName)
+        assertEquals(CameraFocusMode.ZOOM_IN, spotlightFocus.cameraFocusMode)
+        assertTrue(spotlightFocus.dimSurroundings)
+        assertTrue(spotlightFocus.zoom >= 8.0f)
+
+        val resetView = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "পুরো ম্যাপ দেখাও রিসেট",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(CameraFocusMode.ZOOM_OUT_RESET, resetView.cameraFocusMode)
+        assertTrue(resetView.zoom <= 2.6f)
+        assertFalse(resetView.dimSurroundings)
+
+        val followPlane = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ঢাকা থেকে টোকিও বিমান ফলো করো ক্যামেরা সাথে সাথে যাবে",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertTrue(followPlane.followActionCamera)
+        assertEquals(CameraFocusMode.FOLLOW_ACTION, followPlane.cameraFocusMode)
+    }
+
+    @Test
+    fun system3HighlightRegionAndSystem4BorderWidthPinsWorkCleanly() {
+        val thickGlowBorder = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশে মোটা লাল গ্লো বর্ডার দাও এবং ৫টা পিন দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals("Bangladesh", thickGlowBorder.placeName)
+        assertEquals(SceneType.COUNTRY_HIGHLIGHT, thickGlowBorder.sceneType)
+        assertEquals(0xFFFF3B30.toInt(), thickGlowBorder.borderColorHex)
+        assertTrue(thickGlowBorder.borderWidthPx >= 8.0f)
+        assertEquals(HighlightStyle.GLOW, thickGlowBorder.highlightStyle)
+        assertEquals(5, thickGlowBorder.pinCount)
+
+        val thinSolidBorder = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "জাপান চিকন নীল সলিড বর্ডার",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(0xFF2979FF.toInt(), thinSolidBorder.borderColorHex)
+        assertTrue(thinSolidBorder.borderWidthPx <= 3.0f)
+        assertEquals(HighlightStyle.SOLID, thinSolidBorder.highlightStyle)
+    }
+
+    @Test
+    fun system5MissileSalvoCountPatternInvertedOrderAndCompoundZoomWork() {
+        val compound = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ থেকে ইন্ডিয়ায় ১০টা মিসাইল মেরে আগুন ধরিয়ে দাও এবং জায়গাটায় জুম করো",
+            currentProject = VideoProject()
+        )
+        val scenes = compound.project.scenes
+        assertTrue("Expected at least 3 scenes (origin, missile strike, zoom), got ${scenes.size}", scenes.size >= 3)
+        assertEquals("Bangladesh", scenes[0].placeName)
+        val strike = scenes[1]
+        assertEquals("India", strike.placeName)
+        assertEquals(VehicleType.MISSILE, strike.vehicleType)
+        assertEquals(10, strike.missileCount)
+        assertTrue(strike.impactCraterFire)
+        assertTrue(strike.impactSmokeEnabled)
+        assertTrue(strike.impactCameraShake)
+
+        val zoomScene = scenes[2]
+        assertEquals("India", zoomScene.placeName)
+        assertEquals(CameraFocusMode.ZOOM_IN, zoomScene.cameraFocusMode)
+        assertTrue(zoomScene.zoom > strike.zoom)
+
+        // Inverted Bengali order + Simultaneous salvo + Swarm count
+        val invertedSimultaneous = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ইন্ডিয়ায় বাংলাদেশ থেকে একসাথে পাঁচটা মিসাইল হামলা",
+            currentProject = VideoProject()
+        ).project.scenes
+        assertEquals(listOf("Bangladesh", "India"), invertedSimultaneous.map { it.placeName })
+        assertEquals(5, invertedSimultaneous.last().missileCount)
+        assertEquals(LaunchPattern.SIMULTANEOUS, invertedSimultaneous.last().launchPattern)
+
+        val swarm = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ইরান থেকে ইসরায়েলে মিসাইল বৃষ্টি ঝাঁক",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertEquals("Israel", swarm.placeName)
+        assertEquals(12, swarm.missileCount)
+        assertEquals(LaunchPattern.SEQUENTIAL, swarm.launchPattern)
+    }
+
+    @Test
+    fun cleanAndUndoVoiceCommandsReturnProperTimelineActions() {
+        val initial = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "প্রথমে ঢাকা তারপর কক্সবাজার শেষে সিলেট",
+            currentProject = VideoProject()
+        ).project
+        assertEquals(3, initial.scenes.size)
+
+        val undoRes = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "আগের ধাপ বাতিল করো",
+            currentProject = initial
+        )
+        assertEquals(TimelineCommandAction.UNDO_LAST, undoRes.report.commandAction)
+        assertEquals(2, undoRes.project.scenes.size)
+
+        val clearRes = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "সব মুছে ফেলো পরিষ্কার করো",
+            currentProject = initial
+        )
+        assertEquals(TimelineCommandAction.CLEAR_ALL, clearRes.report.commandAction)
+        assertTrue(clearRes.project.scenes.isEmpty())
+    }
+
+    @Test
+    fun countryComparisonExtractsAllSixMetricsInExactUserOrderWithCustomDuration() {
+        val allSix = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ এবং ভারতের তুলনামূলক দেখাও তাদের সেনাবাহিনীর সংখ্যা বন্দুক জনসংখ্যা অর্থনৈতিক অবস্থা মিসাইল আয়তন",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+
+        assertEquals(SceneType.COUNTRY_COMPARISON, allSix.sceneType)
+        assertEquals(listOf("Bangladesh", "India"), allSix.comparisonCountries)
+        assertEquals(
+            listOf(
+                StatMetric.TROOPS,
+                StatMetric.WEAPONS,
+                StatMetric.POPULATION,
+                StatMetric.ECONOMY,
+                StatMetric.MISSILES,
+                StatMetric.AREA
+            ),
+            allSix.comparisonMetrics
+        )
+        assertTrue("Expected unhurried default pacing >= 20s for 6 metrics, got ${allSix.durationMs}", allSix.durationMs >= 20_000L)
+
+        // Custom metric order requested by user MUST be preserved: AREA -> ECONOMY -> TROOPS
+        val customOrder = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ ও ভারতের আয়তন অর্থনীতি ও সেনাবাহিনী তুলনা দেখাও ১ মিনিট",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+
+        assertEquals(SceneType.COUNTRY_COMPARISON, customOrder.sceneType)
+        assertEquals(listOf("Bangladesh", "India"), customOrder.comparisonCountries)
+        assertEquals(
+            listOf(StatMetric.AREA, StatMetric.ECONOMY, StatMetric.TROOPS),
+            customOrder.comparisonMetrics
+        )
+        assertEquals(60_000L, customOrder.durationMs)
+    }
+
+    @Test
+    fun singleCountryStatsAndSequentialTimedComparisonsAndFollowUpReorderWork() {
+        // Single country stats
+        val singleStats = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশের অর্থনৈতিক অবস্থা ও সেনাবাহিনীর সংখ্যা দেখাও ১০ সেকেন্ড",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(SceneType.COUNTRY_COMPARISON, singleStats.sceneType)
+        assertEquals(listOf("Bangladesh"), singleStats.comparisonCountries)
+        assertEquals(listOf(StatMetric.ECONOMY, StatMetric.TROOPS), singleStats.comparisonMetrics)
+        assertEquals(10_000L, singleStats.durationMs)
+
+        // Sequential per-metric timing inheriting countries from previous clause
+        val sequential = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "প্রথমে বাংলাদেশ ও ভারতের আয়তন ৫ সেকেন্ড তারপর সেনাবাহিনী ১০ সেকেন্ড",
+            currentProject = VideoProject()
+        ).project.scenes
+        assertEquals(2, sequential.size)
+        assertEquals(SceneType.COUNTRY_COMPARISON, sequential[0].sceneType)
+        assertEquals(listOf("Bangladesh", "India"), sequential[0].comparisonCountries)
+        assertEquals(listOf(StatMetric.AREA), sequential[0].comparisonMetrics)
+        assertEquals(5_000L, sequential[0].durationMs)
+
+        assertEquals(SceneType.COUNTRY_COMPARISON, sequential[1].sceneType)
+        assertEquals(listOf("Bangladesh", "India"), sequential[1].comparisonCountries)
+        assertEquals(listOf(StatMetric.TROOPS), sequential[1].comparisonMetrics)
+        assertEquals(10_000L, sequential[1].durationMs)
+
+        // Conversational follow-up: bring AREA first and update duration
+        val baseCompare = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "জাপান এবং দক্ষিণ কোরিয়ার তুলনা দেখাও",
+            currentProject = VideoProject()
+        ).project
+        val reordered = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "আয়তন আগে দেখাও ১২ সেকেন্ড",
+            currentProject = baseCompare
+        ).project.scenes.first()
+        assertEquals(SceneType.COUNTRY_COMPARISON, reordered.sceneType)
+        assertEquals(StatMetric.AREA, reordered.comparisonMetrics.first())
+        assertEquals(6, reordered.comparisonMetrics.size)
+        assertEquals(12_000L, reordered.durationMs)
+
+        // Verify fallback offline stats work for every country in WorldPlaces
+        val allCountries = WorldPlaces.allPlaces.filter { it.category == "Country" }
+        assertTrue(allCountries.all { CountryStatsCatalog.getProfile(it.nameEn).population > 0L })
+    }
+
+    @Test
+    fun youtubeFeature1YearTickerRangeAndLockedYearWorkAcrossPrompts() {
+        val rangeScene = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "১৯৪৭ থেকে ২০২৫ সাল পর্যন্ত দেখাও বাংলাদেশের মানচিত্রে",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals("Bangladesh", rangeScene.placeName)
+        assertEquals(1947, rangeScene.startYear)
+        assertEquals(2025, rangeScene.endYear)
+
+        val standaloneRange = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "১৯৪৭ থেকে ২০২৫ সাল পর্যন্ত দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes
+        assertEquals(1, standaloneRange.size)
+        assertEquals(1947, standaloneRange.first().startYear)
+        assertEquals(2025, standaloneRange.first().endYear)
+
+        val lockedYear = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "১৯৭১ সালে থামো বাংলাদেশের মানচিত্রে",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(1971, lockedYear.startYear)
+        assertEquals(null, lockedYear.endYear)
+    }
+
+    @Test
+    fun youtubeFeature2MapCalloutArrowAndAlertBadgeResolveChokepointsAndText() {
+        val nav = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ দেখাও",
+            currentProject = VideoProject()
+        ).project
+        val withCallout = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "এখানে তীর দিয়ে লেখো: প্রধান নৌঘাঁটি",
+            currentProject = nav
+        ).project.scenes.first()
+        assertEquals("Bangladesh", withCallout.placeName)
+        assertNotNull(withCallout.calloutOverlay)
+        assertEquals("প্রধান নৌঘাঁটি", withCallout.calloutOverlay!!.text)
+        assertFalse(withCallout.calloutOverlay!!.isAlert)
+
+        val hormuzAlert = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "লাল সতর্কতা চিহ্ন দাও: হরমুজ প্রণালী অবরোধ",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals("Strait of Hormuz", hormuzAlert.placeName)
+        assertNotNull(hormuzAlert.calloutOverlay)
+        assertTrue(hormuzAlert.calloutOverlay!!.isAlert)
+        assertEquals("হরমুজ প্রণালী অবরোধ", hormuzAlert.calloutOverlay!!.text)
+        assertEquals(0xFFFF3B30.toInt(), hormuzAlert.calloutOverlay!!.colorHex)
+    }
+
+    @Test
+    fun youtubeFeature3MissileRangeAndRadarCircleFramesWideWithoutLaunchingMissile() {
+        val radar = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "তেহরান থেকে ২০০০ কিলোমিটার মিসাইল রেঞ্জ দেখাও এবং এখানে তীর দিয়ে লেখো: প্রধান ক্ষেপণাস্ত্র ঘাঁটি ১০ সেকেন্ড",
+            currentProject = VideoProject()
+        ).project.scenes
+        assertEquals(1, radar.size)
+        val scene = radar.first()
+        assertEquals("Tehran", scene.placeName)
+        assertEquals(VehicleType.NONE, scene.vehicleType)
+        assertFalse(scene.impactCraterFire)
+        assertNotNull(scene.rangeRing)
+        assertEquals(2000.0, scene.rangeRing!!.radiusKm, 0.1)
+        assertTrue(scene.rangeRing!!.showRadarSweep)
+        assertTrue("Expected wide framing zoom <= 4.5f for 2000 km ring, got ${scene.zoom}", scene.zoom <= 4.5f)
+        assertNotNull(scene.calloutOverlay)
+        assertEquals("প্রধান ক্ষেপণাস্ত্র ঘাঁটি", scene.calloutOverlay!!.text)
+        assertEquals(10_000L, scene.durationMs)
+    }
+
+    @Test
+    fun youtubeFeature4AllAlliancesHaveZeroMissingMembersAndHighlightCompleteBlocs() {
+        // Every member of every geopolitical bloc must resolve in both WorldPlaces and WorldAtlasData
+        for (bloc in com.example.data.GeopoliticalBlocsCatalog.allBlocs) {
+            assertTrue("Expected non-empty bloc ${bloc.id}", bloc.members.isNotEmpty())
+            for (member in bloc.members) {
+                assertTrue(
+                    "Member '$member' in bloc ${bloc.id} missing from WorldPlaces",
+                    WorldPlaces.allPlaces.any { it.nameEn.equals(member, ignoreCase = true) }
+                )
+                assertTrue(
+                    "Member '$member' in bloc ${bloc.id} missing polygon from WorldAtlasData",
+                    WorldAtlasData.findCountryHighlight(member) != null
+                )
+            }
+        }
+
+        val nato = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ন্যাটো (NATO) দেশগুলো নীল করো",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(SceneType.COUNTRY_HIGHLIGHT, nato.sceneType)
+        assertEquals(32, nato.extraHighlightCountries.size)
+        assertTrue(nato.extraHighlightCountries.all { it.colorHex == 0xFF2979FF.toInt() })
+        assertNotNull(nato.blocBadgeTitle)
+
+        val dualBlocs = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ন্যাটো নীল আর ব্রিকস লাল দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertTrue(dualBlocs.extraHighlightCountries.any { it.countryName == "United States" && it.colorHex == 0xFF2979FF.toInt() })
+        assertTrue(dualBlocs.extraHighlightCountries.any { it.countryName == "Brazil" && it.colorHex == 0xFFFF3B30.toInt() })
+    }
+
+    @Test
+    fun youtubeFeature5IntroHookTitleCardAndLowerThirdSubtitleWorkCleanly() {
+        val hookCard = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "শিরোনাম দাও: এশিয়ার নতুন পরাশক্তি কে? ৫ সেকেন্ড",
+            currentProject = VideoProject()
+        ).project.scenes
+        assertEquals(1, hookCard.size)
+        assertEquals(SceneType.TEXT_TITLE_CARD, hookCard.first().sceneType)
+        assertEquals("এশিয়ার নতুন পরাশক্তি কে?", hookCard.first().hookTitleText)
+        assertEquals(5_000L, hookCard.first().durationMs)
+
+        val titleWithConj = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "শিরোনাম দাও: বাংলাদেশ ও ভারতের ভবিষ্যৎ",
+            currentProject = VideoProject()
+        ).project.scenes
+        assertEquals(1, titleWithConj.size)
+        assertEquals(SceneType.TEXT_TITLE_CARD, titleWithConj.first().sceneType)
+        assertEquals("বাংলাদেশ ও ভারতের ভবিষ্যৎ", titleWithConj.first().hookTitleText)
+
+        val combined = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "শিরোনাম দাও: হরমুজ সংকট তারপর তেহরান থেকে ২০০০ কিমি রেঞ্জ দেখাও এবং নিচে সাবটাইটেল দাও: বিশ্বে তেলের বাজারে অস্থিরতা",
+            currentProject = VideoProject()
+        ).project.scenes
+        assertEquals(2, combined.size)
+        assertEquals(SceneType.TEXT_TITLE_CARD, combined[0].sceneType)
+        assertEquals("হরমুজ সংকট", combined[0].hookTitleText)
+        assertEquals("Tehran", combined[1].placeName)
+        assertNotNull(combined[1].rangeRing)
+        assertEquals("বিশ্বে তেলের বাজারে অস্থিরতা", combined[1].lowerThirdText)
+    }
+
+    @Test
+    fun fuzzySttAndDistinctAllianceColorsWorkForNatoAndBlocs() {
+        val natoFuzzy = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "নেতাদের জোটভুক্ত দেশগুলো দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(SceneType.COUNTRY_HIGHLIGHT, natoFuzzy.sceneType)
+        assertEquals(32, natoFuzzy.extraHighlightCountries.size)
+        assertTrue(
+            "Expected per-country distinct colors when no single color specified",
+            natoFuzzy.extraHighlightCountries.map { it.colorHex }.distinct().size >= 5
+        )
+        assertFalse(natoFuzzy.dimSurroundings)
+        assertNotNull(natoFuzzy.blocBadgeTitle)
+
+        val natoTypo = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "নাটো দেশগুলো দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(32, natoTypo.extraHighlightCountries.size)
+        assertTrue(natoTypo.extraHighlightCountries.map { it.colorHex }.distinct().size >= 5)
+
+        val natoUniformGreen = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ন্যাটো দেশগুলো সবুজ করো",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertTrue(natoUniformGreen.extraHighlightCountries.all { it.colorHex == 0xFF00E676.toInt() })
+    }
+
+    @Test
+    fun allianceSubsetMarkingAndBlackoutSpotlightWorkCleanly() {
+        val threeNamed = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ন্যাটোর ৩টা দেশ আমেরিকা ফ্রান্স জার্মানি মার্ক করো",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(3, threeNamed.extraHighlightCountries.size)
+        assertEquals(
+            setOf("United States", "France", "Germany"),
+            threeNamed.extraHighlightCountries.map { it.countryName }.toSet()
+        )
+        assertEquals(3, threeNamed.extraHighlightCountries.map { it.colorHex }.distinct().size)
+        assertFalse(threeNamed.dimSurroundings)
+
+        val threeBlackoutStt = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ন্যাটোর ৩টা দেশ মার করো বাকিগুলো কালো",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(3, threeBlackoutStt.extraHighlightCountries.size)
+        assertTrue(threeBlackoutStt.dimSurroundings)
+        assertEquals(3, threeBlackoutStt.extraHighlightCountries.map { it.colorHex }.distinct().size)
+        assertTrue(threeBlackoutStt.extraHighlightCountries.none { it.colorHex == 0xFF000000.toInt() })
+
+        val fourSubset = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ন্যাটোর ৪টা দেশ দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(4, fourSubset.extraHighlightCountries.size)
+        assertEquals(4, fourSubset.extraHighlightCountries.map { it.colorHex }.distinct().size)
+    }
+
+    @Test
+    fun arbitraryCountriesDistinctMarkAndOnlyTheseSpotlightWork() {
+        val threeBlackout = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ ভারত পাকিস্তান তিনটা দেশকে মার করো বাকিগুলো কালো",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(3, threeBlackout.extraHighlightCountries.size)
+        assertTrue(threeBlackout.dimSurroundings)
+        assertEquals(
+            setOf("Bangladesh", "India", "Pakistan"),
+            threeBlackout.extraHighlightCountries.map { it.countryName }.toSet()
+        )
+        assertEquals(3, threeBlackout.extraHighlightCountries.map { it.colorHex }.distinct().size)
+
+        val onlyTheseProject = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ আর জাপান দেখাও শুধু এই দুটো বাকিগুলো না",
+            currentProject = VideoProject()
+        ).project
+        val onlyTheseTwo = onlyTheseProject.scenes.first()
+        assertEquals(2, onlyTheseTwo.extraHighlightCountries.size)
+        assertTrue(onlyTheseTwo.dimSurroundings)
+        assertEquals(
+            setOf("Bangladesh", "Japan"),
+            onlyTheseTwo.extraHighlightCountries.map { it.countryName }.toSet()
+        )
+        assertEquals(2, onlyTheseTwo.extraHighlightCountries.map { it.colorHex }.distinct().size)
+        assertNotNull(onlyTheseTwo.highlightCountry)
+    }
+
+    @Test
+    fun customFractionalDurationsAndAllCameraAnglesWork() {
+        val twoHalfMin = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ সাড়ে ২ মিনিট দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(150_000L, twoHalfMin.durationMs)
+
+        val araiMin = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "জাপান আড়াই মিনিট দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(150_000L, araiMin.durationMs)
+
+        val tenSec = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ঢাকা ১০ সেকেন্ডের ফোকাস করো",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(10_000L, tenSec.durationMs)
+
+        val angleLeft = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ ৪৫ ডিগ্রি অ্যাঙ্গেল বাম দিক থেকে দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(45f, angleLeft.tiltDegrees, 0.1f)
+        assertEquals(-42f, angleLeft.bearing, 0.1f)
+
+        val rotateRight90 = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ভারত ডান দিকে ৯০ ডিগ্রি ঘোরাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(90f, rotateRight90.bearing, 0.1f)
+
+        val topFlat = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ভারত উপর থেকে ফ্ল্যাট দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(0f, topFlat.tiltDegrees, 0.1f)
+
+        val orbitAny = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "টোকিও যেকোনো দিক থেকে ৩৬০ ডিগ্রি অরবিট দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals(SceneType.ORBIT_360, orbitAny.sceneType)
+        assertEquals(32f, orbitAny.bearing, 0.1f)
+    }
+
+    @Test
+    fun uhd4kExportResolutionProducesExpectedDimensions() {
+        val scale = com.example.model.ExportResolution.UHD_4K.scaleFactor
+        assertEquals(3.0f, scale, 0.001f)
+
+        val w169 = ((com.example.model.AspectRatioPreset.LANDSCAPE_16_9.widthPx * scale).toInt() / 16) * 16
+        val h169 = ((com.example.model.AspectRatioPreset.LANDSCAPE_16_9.heightPx * scale).toInt() / 16) * 16
+        assertEquals(3840, w169)
+        assertEquals(2160, h169)
+
+        val w916 = ((com.example.model.AspectRatioPreset.VERTICAL_9_16.widthPx * scale).toInt() / 16) * 16
+        val h916 = ((com.example.model.AspectRatioPreset.VERTICAL_9_16.heightPx * scale).toInt() / 16) * 16
+        assertEquals(2160, w916)
+        assertEquals(3840, h916)
+
+        val w11 = ((com.example.model.AspectRatioPreset.SQUARE_1_1.widthPx * scale).toInt() / 16) * 16
+        val h11 = ((com.example.model.AspectRatioPreset.SQUARE_1_1.heightPx * scale).toInt() / 16) * 16
+        assertEquals(2160, w11)
+        assertEquals(2160, h11)
     }
 }

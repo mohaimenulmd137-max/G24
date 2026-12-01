@@ -1,5 +1,6 @@
 package com.example.model
 
+import com.example.data.StatMetric
 import java.util.UUID
 
 enum class MapStyle(
@@ -85,6 +86,7 @@ enum class MapStyle(
 enum class SceneType(val displayName: String, val bengaliName: String) {
     FLY_TO_PLACE("Fly & Zoom", "ফ্লাই ও জুম"),
     COUNTRY_HIGHLIGHT("Highlight Country", "দেশ হাইলাইট"),
+    COUNTRY_COMPARISON("Country Stats / Compare", "তুলনা ও তথ্য"),
     ROUTE_JOURNEY("Route Arc", "রুট অ্যানিমেশন"),
     ORBIT_360("360° Orbit", "৩৬০° অরবিট"),
     TEXT_TITLE_CARD("Title Card", "টাইটেল কার্ড"),
@@ -105,7 +107,8 @@ enum class AspectRatioPreset(
 enum class ExportResolution(val label: String, val scaleFactor: Float) {
     FAST_540P("540p Fast (1hr Ready)", 0.75f),
     HD_720P("720p HD (Balanced)", 1.0f),
-    FHD_1080P("1080p Full HD", 1.5f)
+    FHD_1080P("1080p Full HD", 1.5f),
+    UHD_4K("4K Ultra HD (2160p)", 3.0f)
 }
 
 enum class TransitionStyle(val displayName: String) {
@@ -148,6 +151,50 @@ enum class EasingCurve(val displayName: String) {
     LINEAR("Constant Speed")
 }
 
+enum class TrailLineStyle(val displayName: String) {
+    CURVED("Curved Arc"),
+    SOLID("Solid Line"),
+    DASHED("Dashed Path"),
+    GLOWING("Glowing Neon")
+}
+
+enum class TrailDirection(val displayName: String) {
+    FORWARD("One-Way (A→B)"),
+    RETURN("Return (B→A)"),
+    ROUND_TRIP("Round Trip (A⇄B)")
+}
+
+enum class HighlightStyle(val displayName: String) {
+    PULSE("Pulse Highlight"),
+    GLOW("Neon Glow"),
+    SOLID("Solid Fill")
+}
+
+enum class CameraFocusMode(val displayName: String) {
+    AUTO("Auto Framing"),
+    ZOOM_IN("Zoom In Focus"),
+    ZOOM_OUT_RESET("Zoom Out / Full Map"),
+    FOLLOW_ACTION("Follow Action")
+}
+
+enum class LaunchPattern(val displayName: String) {
+    SINGLE("Single"),
+    SEQUENTIAL("Sequential / Wave"),
+    SIMULTANEOUS("Simultaneous Volley")
+}
+
+enum class ActionSpeed(val multiplier: Float, val displayName: String) {
+    SLOW(0.62f, "Slow"),
+    NORMAL(1.0f, "Normal"),
+    FAST(1.55f, "Fast")
+}
+
+enum class TimelineCommandAction {
+    BUILD_OR_UPDATE,
+    UNDO_LAST,
+    CLEAR_ALL
+}
+
 data class HighlightedCountryLayer(
     val countryName: String,
     val colorHex: Int
@@ -164,6 +211,23 @@ data class MarchingUnitLayer(
     val colorHex: Int = 0xFFFF3B30.toInt(),
     val unitCount: Int = 5,
     val emergeFromMap: Boolean = true
+)
+
+data class MapCalloutOverlay(
+    val text: String,
+    val targetLat: Double? = null,
+    val targetLon: Double? = null,
+    val isAlert: Boolean = false,
+    val colorHex: Int = 0xFFFF3B30.toInt()
+)
+
+data class RangeRingOverlay(
+    val centerName: String,
+    val centerLat: Double,
+    val centerLon: Double,
+    val radiusKm: Double,
+    val colorHex: Int = 0xFFFF3B30.toInt(),
+    val showRadarSweep: Boolean = true
 )
 
 data class AnimationScene(
@@ -193,7 +257,32 @@ data class AnimationScene(
     val waypointLon: Double? = null,
     val extraHighlightCountries: List<HighlightedCountryLayer> = emptyList(),
     val dualMarchUnits: List<MarchingUnitLayer> = emptyList(),
-    val accentColorHex: Int = 0xFF00E5FF.toInt()
+    val accentColorHex: Int = 0xFF00E5FF.toInt(),
+    // 5-System Fine Controls
+    val borderWidthPx: Float = 4.6f,
+    val pinCount: Int = 1,
+    val dimSurroundings: Boolean = false,
+    val followActionCamera: Boolean = false,
+    val cameraFocusMode: CameraFocusMode = CameraFocusMode.AUTO,
+    val trailLineStyle: TrailLineStyle = TrailLineStyle.CURVED,
+    val trailDirection: TrailDirection = TrailDirection.FORWARD,
+    val highlightStyle: HighlightStyle = HighlightStyle.PULSE,
+    val actionSpeed: ActionSpeed = ActionSpeed.NORMAL,
+    val missileCount: Int = 1,
+    val launchPattern: LaunchPattern = LaunchPattern.SEQUENTIAL,
+    val impactSmokeEnabled: Boolean = false,
+    val impactCameraShake: Boolean = false,
+    // Country Comparison & Stats Feature
+    val comparisonCountries: List<String> = emptyList(),
+    val comparisonMetrics: List<StatMetric> = emptyList(),
+    // YouTube Pro Overlays (Year Ticker, Callout/Alert, Missile Range/Radar, Alliance Blocs, Hook & Lower-Third)
+    val startYear: Int? = null,
+    val endYear: Int? = null,
+    val calloutOverlay: MapCalloutOverlay? = null,
+    val rangeRing: RangeRingOverlay? = null,
+    val blocBadgeTitle: String? = null,
+    val hookTitleText: String? = null,
+    val lowerThirdText: String? = null
 )
 
 data class GpsPoint(
@@ -221,7 +310,8 @@ data class DecisionReport(
     val understoodSummary: String,
     val correctionsApplied: List<String>,
     val detectedMood: String,
-    val stopCount: Int
+    val stopCount: Int,
+    val commandAction: TimelineCommandAction = TimelineCommandAction.BUILD_OR_UPDATE
 )
 
 data class VideoProject(

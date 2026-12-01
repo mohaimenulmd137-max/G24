@@ -325,7 +325,22 @@ object WorldPlaces {
         PlaceEntry("Africa", "আফ্রিকা", "Continent", 2.0, 20.0, 3.2f, "Continent", listOf("africa", "আফ্রিকা")),
         PlaceEntry("Europe", "ইউরোপ", "Continent", 50.0, 12.0, 3.6f, "Continent", listOf("europe", "ইউরোপ")),
         PlaceEntry("Asia", "এশিয়া", "Continent", 34.0, 95.0, 3.0f, "Continent", listOf("asia", "এশিয়া", "এশিয়া")),
-        PlaceEntry("World View", "বিশ্ব মানচিত্র", "Earth", 20.0, 15.0, 1.8f, "Globe", listOf("earth", "world", "globe", "পৃথিবী"))
+        PlaceEntry("World View", "বিশ্ব মানচিত্র", "Earth", 20.0, 15.0, 1.8f, "Globe", listOf("earth", "world", "globe", "পৃথিবী")),
+
+        // === STRATEGIC GEOPOLITICAL CHOKEPOINTS & HOTSPOTS ===
+        PlaceEntry("Strait of Hormuz", "হরমুজ প্রণালী", "Middle East", 26.5667, 56.2500, 7.5f, "Chokepoint", listOf("hormuz", "strait of hormuz", "হরমুজ", "হরমুজ প্রণালি")),
+        PlaceEntry("Suez Canal", "সুয়েজ খাল", "Egypt", 30.5852, 32.2654, 8.2f, "Chokepoint", listOf("suez", "suez canal", "সুয়েজ খাল", "সুয়েজ", "সুয়েজ")),
+        PlaceEntry("Bab el-Mandeb", "বাব এল-মান্দেব", "Red Sea", 12.5833, 43.3333, 7.5f, "Chokepoint", listOf("bab el mandeb", "mandeb", "বাব এল মান্দেব", "বাব-এল-মান্দেব")),
+        PlaceEntry("Strait of Malacca", "মালাক্কা প্রণালী", "Southeast Asia", 2.5000, 101.2000, 6.5f, "Chokepoint", listOf("malacca", "মালাক্কা", "মালাক্কা প্রণালি")),
+        PlaceEntry("Taiwan Strait", "তাইওয়ান প্রণালী", "East Asia", 24.4798, 119.5313, 6.8f, "Chokepoint", listOf("taiwan strait", "তাইওয়ান প্রণালী", "তাইওয়ান প্রণালি")),
+        PlaceEntry("Red Sea", "লোহিত সাগর", "Middle East", 20.2802, 38.5126, 5.5f, "Sea", listOf("red sea", "লোহিত সাগর")),
+        PlaceEntry("Black Sea", "কৃষ্ণ সাগর", "Eurasia", 43.4130, 34.2993, 5.8f, "Sea", listOf("black sea", "কৃষ্ণ সাগর")),
+        PlaceEntry("South China Sea", "দক্ষিণ চীন সাগর", "East Asia", 12.0000, 114.0000, 5.0f, "Sea", listOf("south china sea", "দক্ষিণ চীন সাগর")),
+        PlaceEntry("Persian Gulf", "পারস্য উপসাগর", "Middle East", 26.7500, 51.6000, 6.2f, "Sea", listOf("persian gulf", "পারস্য উপসাগর")),
+        PlaceEntry("Crimea", "ক্রিমিয়া", "Eurasia", 45.3453, 34.4997, 7.2f, "Hotspot", listOf("crimea", "ক্রিমিয়া")),
+        PlaceEntry("Gaza", "গাজা", "Palestine", 31.3547, 34.3088, 9.8f, "Hotspot", listOf("gaza strip", "গাজা উপত্যকা")),
+        PlaceEntry("Chabahar Port", "চাবাহার বন্দর", "Iran", 25.2919, 60.6430, 8.5f, "Port", listOf("chabahar", "চাবাহার")),
+        PlaceEntry("Gwadar Port", "গোয়াদর বন্দর", "Pakistan", 25.1216, 62.3254, 8.5f, "Port", listOf("gwadar", "গোয়াদর"))
     )
 
     fun searchPlaces(

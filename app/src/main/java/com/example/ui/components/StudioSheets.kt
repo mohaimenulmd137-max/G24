@@ -230,19 +230,27 @@ fun ExportOptionsDialog(
         containerColor = StudioSurface,
         title = { Text("Export MP4 Settings", style = MaterialTheme.typography.titleMedium) },
         text = {
+            val pxW = ((project.aspectRatio.widthPx * selectedRes.scaleFactor).toInt() / 16) * 16
+            val pxH = ((project.aspectRatio.heightPx * selectedRes.scaleFactor).toInt() / 16) * 16
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Total Duration: ${formatDurationHms(project.totalDurationMs)} • ${project.scenes.size} scenes • ${project.aspectRatio.label}",
                     style = MaterialTheme.typography.labelMedium,
                     color = TelemetryCyan
                 )
-                Text("Resolution", style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Resolution (${pxW}×${pxH} px)", style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     ExportResolution.entries.forEach { res ->
+                        val chipTitle = if (res == ExportResolution.UHD_4K) "4K UHD" else res.label.substringBefore(" ")
                         FilterChip(
                             selected = selectedRes == res,
                             onClick = { selectedRes = res },
-                            label = { Text(res.label.substringBefore(" ")) }
+                            label = { Text(chipTitle) }
                         )
                     }
                 }
@@ -255,6 +263,13 @@ fun ExportOptionsDialog(
                             label = { Text("$fps FPS") }
                         )
                     }
+                }
+                if (selectedRes == ExportResolution.UHD_4K) {
+                    Text(
+                        text = "4K Ultra HD (${pxW}×${pxH}) sharpens tiles, labels & borders. Falls back cleanly to 1080p if device encoder lacks 4K.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TelemetryCyan
+                    )
                 }
                 if (project.totalDurationMs > 300_000L) {
                     Text(

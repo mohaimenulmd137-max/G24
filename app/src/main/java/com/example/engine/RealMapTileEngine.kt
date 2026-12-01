@@ -90,7 +90,8 @@ class RealMapTileEngine(context: Context) {
      */
     suspend fun preloadProjectTiles(
         project: VideoProject,
-        onProgress: (Float, String) -> Unit
+        onProgress: (Float, String) -> Unit,
+        tileZoomBoost: Int = 0
     ) = withContext(Dispatchers.IO) {
         if (!project.useRealMapTiles) return@withContext
         val tasks = linkedSetOf<TileSpec>()
@@ -98,7 +99,7 @@ class RealMapTileEngine(context: Context) {
         project.scenes.forEach { scene ->
             if (scene.sceneType == SceneType.BLANK_PAUSE) return@forEach
             val style = scene.mapStyleOverride ?: project.mapStyle
-            val z = scene.zoom.toInt().coerceIn(2, 16)
+            val z = (scene.zoom.toInt() + tileZoomBoost).coerceIn(2, 17)
             // Preload destination neighborhood + regional overview zoom
             val zoomLevels = listOf(z, (z - 3).coerceAtLeast(2), 2).distinct()
             for (zl in zoomLevels) {
