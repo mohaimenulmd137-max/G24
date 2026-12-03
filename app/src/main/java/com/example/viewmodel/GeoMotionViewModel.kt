@@ -4,12 +4,14 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.GeopoliticalBlocsCatalog
 import com.example.data.PlaceEntry
 import com.example.data.ProjectStorage
 import com.example.data.WorldAtlasData
 import com.example.data.WorldPlaces
 import com.example.engine.AdaptivePreferenceEngine
 import com.example.engine.AudioSyncEngine
+import com.example.engine.GeoNetworkHelper
 import com.example.engine.InAppDecisionEngine
 import com.example.engine.LocationTracker
 import com.example.engine.MapCanvasRenderer
@@ -19,14 +21,18 @@ import com.example.model.AspectRatioPreset
 import com.example.model.DecisionReport
 import com.example.model.ExportResolution
 import com.example.model.ExportUiState
+import com.example.model.HighlightedCountryLayer
 import com.example.model.MapStyle
 import com.example.model.MarkerStyle
 import com.example.model.RouteStyle
+import com.example.model.RouteWaypoint
 import com.example.model.SceneType
 import com.example.model.TimelineCommandAction
+import com.example.model.TrailLineStyle
 import com.example.model.TransitionStyle
 import com.example.model.VideoProject
 import com.example.service.ExportForegroundService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +53,29 @@ enum class StudioTab(val label: String, val subLabel: String) {
     AUDIO_SYNC("Audio Sync", "অডিও ও ছন্দ"),
     TIMELINE("Scenes", "সিন ও সময়"),
     LIVE_GPS("Live GPS", "লাইভ ট্র্যাক")
+}
+
+enum class PreviewInteractionMode(val label: String, val labelBn: String) {
+    CAMERA("Camera", "ক্যামেরা"),
+    DRAW_ROAD_WAYPOINTS("Draw Road", "রাস্তা আঁকুন"),
+    DRAG_LABEL("Drag Text", "লেখা সরান")
+}
+
+enum class DragLabelTarget(val label: String) {
+    PLACE_LABEL("Place Label"),
+    CALLOUT("Callout Badge"),
+    HOOK_TITLE("Hook Title"),
+    LOWER_THIRD("Lower-Third")
+}
+
+enum class PlacePickerPurpose {
+    ADD_PLACE_SCENE,
+    ADD_COUNTRY_SCENE,
+    SET_ORIGIN,
+    SET_DESTINATION,
+    ADD_WAYPOINT,
+    ADD_EXTRA_COUNTRY,
+    ADD_COMPARE_COUNTRY
 }
 
 class GeoMotionViewModel(application: Application) : AndroidViewModel(application) {
@@ -97,10 +126,31 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     private val _stepByStepMode = MutableStateFlow(false)
     val stepByStepMode: StateFlow<Boolean> = _stepByStepMode.asStateFlow()
 
+    private val _previewInteractionMode = MutableStateFlow(PreviewInteractionMode.CAMERA)
+    val previewInteractionMode: StateFlow<PreviewInteractionMode> = _previewInteractionMode.asStateFlow()
+
+    private val _dragLabelTarget = MutableStateFlow(DragLabelTarget.PLACE_LABEL)
+    val dragLabelTarget: StateFlow<DragLabelTarget> = _dragLabelTarget.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<PlaceEntry>>(emptyList())
+    val searchResults: StateFlow<List<PlaceEntry>> = _searchResults.asStateFlow()
+
+    private val _isSearchingOnline = MutableStateFlow(false)
+    val isSearchingOnline: StateFlow<Boolean> = _isSearchingOnline.asStateFlow()
+
+    private val _isSnappingRoad = MutableStateFlow(false)
+    val isSnappingRoad: StateFlow<Boolean> = _isSnappingRoad.asStateFlow()
+
     private val undoStack = ArrayDeque<VideoProject>()
     private var playbackJob: Job? = null
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            WorldAtlasData.loadHighResBorders(application)
+        }
         viewModelScope.launch {
             val saved = storage.loadProjects()
             _savedProjects.value = saved
@@ -390,6 +440,329 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     fun currentCameraCoordinates(): Pair<Double, Double> {
         val cam = _manualCamera.value ?: renderer.computeCameraAt(_project.value, _currentTimeMs.value)
         return cam.lat to cam.lon
+    }
+
+    fun setPreviewInteractionMode(mode: PreviewInteractionMode) {
+        _previewInteractionMode.value = mode
+        if (mode == PreviewInteractionMode.DRAG_LABEL) {
+            pausePlayback()
+        }
+    }
+
+    fun setDragLabelTarget(target: DragLabelTarget) {
+        _dragLabelTarget.value = target
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        if (query.isBlank()) {
+            _searchResults.value = emptyList()
+            return
+        }
+        val extra = adaptiveEngine.snapshot.value.learnedPlaces
+        val local = WorldPlaces.searchPlaces(query, limit = 18, extraPlaces = extra)
+        _searchResults.value = local
+    }
+
+    fun clearSearch() {
+        _searchQuery.value = ""
+        _searchResults.value = emptyList()
+    }
+
+    fun searchOnlinePlaces(customQuery: String = _searchQuery.value) {
+        val q = customQuery.trim()
+        if (q.length < 2) {
+            _statusToast.value = "কমপক্ষে ২ অক্ষর লিখে সার্চ করুন"
+            return
+        }
+        viewModelScope.launch {
+            _isSearchingOnline.value = true
+            try {
+                val online = GeoNetworkHelper.searchOnlinePlaces(q, limit = 10)
+                val extra = adaptiveEngine.snapshot.value.learnedPlaces
+                val local = WorldPlaces.searchPlaces(q, limit = 10, extraPlaces = extra)
+                val merged = (local + online).distinctBy { "${it.nameEn.lowercase()}_${"%.2f".format(it.lat)}_${"%.2f".format(it.lon)}" }
+                _searchResults.value = merged
+                if (online.isEmpty() && local.isEmpty()) {
+                    _statusToast.value = "অনলাইন/অফলাইন কোথাও পাওয়া যায়নি (ইন্টারনেট চেক করুন)"
+                } else if (online.isEmpty()) {
+                    _statusToast.value = "অফলাইন ডেটা থেকে দেখানো হচ্ছে (অনলাইন সংযোগ নেই)"
+                }
+            } finally {
+                _isSearchingOnline.value = false
+            }
+        }
+    }
+
+    fun jumpToSearchedPlace(place: PlaceEntry) {
+        pausePlayback()
+        _manualCamera.value = MapCanvasRenderer.CameraState(
+            lat = place.lat,
+            lon = place.lon,
+            zoom = place.defaultZoom.coerceIn(2f, 16f),
+            bearing = 0f,
+            tiltDegrees = 20f,
+            activeSceneIndex = 0,
+            sceneProgress = 0f,
+            beatEnergy = 0f
+        )
+        _statusToast.value = "${place.nameEn} ম্যাপে দেখানো হচ্ছে — +Add চাপলে ভিডিওতে যুক্ত হবে"
+    }
+
+    fun onMapTapAt(tapX: Float, tapY: Float, viewportWidth: Float, viewportHeight: Float) {
+        if (_previewInteractionMode.value != PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) return
+        val latLon = renderer.screenToLatLon(
+            project = _project.value,
+            timeMs = _currentTimeMs.value,
+            manualCameraOverride = _manualCamera.value,
+            width = viewportWidth,
+            height = viewportHeight,
+            tapX = tapX,
+            tapY = tapY
+        ) ?: return
+        val scenes = _project.value.scenes
+        if (scenes.isEmpty()) return
+        val scene = scenes.firstOrNull { it.id == _selectedSceneId.value } ?: scenes.first()
+        val sceneIdx = scenes.indexOfFirst { it.id == scene.id }
+
+        if (sceneIdx == 0 && scene.originLat == null) {
+            updateScene(
+                scene.copy(
+                    sceneType = SceneType.ROUTE_JOURNEY,
+                    originName = "Start Point",
+                    originLat = latLon.first,
+                    originLon = latLon.second
+                )
+            )
+            _statusToast.value = "রাস্তার শুরুর পয়েন্ট সেট হয়েছে! আরও ট্যাপ করে পথ আঁকুন"
+        } else {
+            val nextPts = scene.routeWaypoints + RouteWaypoint(
+                name = "Pt ${scene.routeWaypoints.size + 1}",
+                lat = latLon.first,
+                lon = latLon.second
+            )
+            updateScene(
+                scene.copy(
+                    sceneType = SceneType.ROUTE_JOURNEY,
+                    routeWaypoints = nextPts
+                )
+            )
+            _statusToast.value = "রাস্তার পয়েন্ট #${nextPts.size} যুক্ত হয়েছে"
+        }
+    }
+
+    fun onOverlayDrag(dxPx: Float, dyPx: Float, viewportWidth: Float, viewportHeight: Float) {
+        if (_previewInteractionMode.value != PreviewInteractionMode.DRAG_LABEL) return
+        if (viewportWidth <= 1f || viewportHeight <= 1f) return
+        val scenes = _project.value.scenes
+        val scene = scenes.firstOrNull { it.id == _selectedSceneId.value }
+            ?: renderer.findSceneAt(_project.value, _currentTimeMs.value).second
+            ?: return
+
+        val ndx = dxPx / viewportWidth
+        val ndy = dyPx / viewportHeight
+
+        val updated = when (_dragLabelTarget.value) {
+            DragLabelTarget.PLACE_LABEL -> scene.copy(
+                labelOffsetX = (scene.labelOffsetX + ndx).coerceIn(-0.85f, 0.85f),
+                labelOffsetY = (scene.labelOffsetY + ndy).coerceIn(-0.85f, 0.85f)
+            )
+            DragLabelTarget.CALLOUT -> {
+                val cur = scene.calloutOverlay ?: return
+                scene.copy(
+                    calloutOverlay = cur.copy(
+                        offsetX = (cur.offsetX + ndx).coerceIn(-0.85f, 0.85f),
+                        offsetY = (cur.offsetY + ndy).coerceIn(-0.85f, 0.85f)
+                    )
+                )
+            }
+            DragLabelTarget.HOOK_TITLE -> scene.copy(
+                hookOffsetX = (scene.hookOffsetX + ndx).coerceIn(-0.6f, 0.6f),
+                hookOffsetY = (scene.hookOffsetY + ndy).coerceIn(-0.4f, 0.75f)
+            )
+            DragLabelTarget.LOWER_THIRD -> scene.copy(
+                lowerThirdOffsetX = (scene.lowerThirdOffsetX + ndx).coerceIn(-0.6f, 0.6f),
+                lowerThirdOffsetY = (scene.lowerThirdOffsetY + ndy).coerceIn(-0.75f, 0.35f)
+            )
+        }
+        val list = scenes.map { if (it.id == updated.id) updated else it }
+        _project.value = _project.value.copy(scenes = list)
+    }
+
+    fun finishOverlayDragPersist() {
+        persistCurrentProject()
+    }
+
+    fun snapSelectedSceneToRealRoad(sceneId: String? = _selectedSceneId.value) {
+        val scenes = _project.value.scenes
+        val idx = scenes.indexOfFirst { it.id == sceneId }.takeIf { it >= 0 } ?: return
+        val scene = scenes[idx]
+        val prev = if (idx > 0) scenes.subList(0, idx).lastOrNull {
+            it.sceneType != SceneType.BLANK_PAUSE && it.sceneType != SceneType.TEXT_TITLE_CARD
+        } else null
+
+        val startLat = scene.originLat ?: prev?.lat
+        val startLon = scene.originLon ?: prev?.lon
+        if (startLat == null || startLon == null) {
+            _statusToast.value = "আগে 'From (শুরুর জায়গা)' সেট করুন!"
+            return
+        }
+        val stops = buildList {
+            add(startLat to startLon)
+            scene.routeWaypoints.forEach { add(it.lat to it.lon) }
+            add(scene.lat to scene.lon)
+        }
+        viewModelScope.launch {
+            _isSnappingRoad.value = true
+            try {
+                val snapped = GeoNetworkHelper.fetchDrivingRouteWaypoints(stops)
+                if (snapped.isNotEmpty()) {
+                    pushUndoSnapshot(_project.value)
+                    updateScene(
+                        scene.copy(
+                            sceneType = SceneType.ROUTE_JOURNEY,
+                            routeWaypoints = snapped,
+                            trailLineStyle = TrailLineStyle.SOLID
+                        )
+                    )
+                    _statusToast.value = "আসল সড়কপথ (${snapped.size} পয়েন্ট) যুক্ত হয়েছে!"
+                } else {
+                    _statusToast.value = "সড়ক রুট পাওয়া যায়নি (অফলাইন বা সমুদ্রপথ — ম্যাপে ট্যাপ করে হাতে রাস্তা আঁকুন)"
+                }
+            } finally {
+                _isSnappingRoad.value = false
+            }
+        }
+    }
+
+    fun captureCurrentPreviewCameraToScene(sceneId: String) {
+        val scene = _project.value.scenes.firstOrNull { it.id == sceneId } ?: return
+        val cam = _manualCamera.value ?: renderer.computeCameraAt(_project.value, _currentTimeMs.value)
+        pushUndoSnapshot(_project.value)
+        updateScene(
+            scene.copy(
+                zoom = cam.zoom.coerceIn(1.5f, 17f),
+                bearing = cam.bearing,
+                tiltDegrees = cam.tiltDegrees.coerceIn(0f, 55f)
+            )
+        )
+        _manualCamera.value = null
+        _statusToast.value = "প্রিভিউ ক্যামেরা অ্যাঙ্গেল ও জুম এই ক্লিপে সেভ হয়েছে!"
+    }
+
+    fun applyStyleAndCameraToAllScenes(sourceSceneId: String) {
+        val current = _project.value
+        val src = current.scenes.firstOrNull { it.id == sourceSceneId } ?: return
+        if (current.scenes.size <= 1) return
+        pushUndoSnapshot(current)
+        val updated = current.scenes.map { sc ->
+            sc.copy(
+                zoom = src.zoom,
+                bearing = src.bearing,
+                tiltDegrees = src.tiltDegrees,
+                mapStyleOverride = src.mapStyleOverride,
+                borderWidthPx = src.borderWidthPx,
+                borderColorHex = src.borderColorHex,
+                borderDrawSpeedSlow = src.borderDrawSpeedSlow,
+                highlightStyle = src.highlightStyle,
+                dimSurroundings = src.dimSurroundings,
+                iconScale = src.iconScale,
+                labelScale = src.labelScale,
+                labelColorHex = src.labelColorHex,
+                showPlaceLabel = src.showPlaceLabel,
+                trailLineStyle = src.trailLineStyle,
+                actionSpeed = src.actionSpeed,
+                countryPopOut3D = src.countryPopOut3D,
+                kenBurnsDrift = src.kenBurnsDrift,
+                cinematicFrame = src.cinematicFrame
+            )
+        }
+        _project.value = current.copy(scenes = updated, lastModifiedMs = System.currentTimeMillis())
+        persistCurrentProject()
+        _statusToast.value = "সব ক্লিপে একই স্টাইল ও ক্যামেরা সেটিংস প্রয়োগ করা হয়েছে!"
+    }
+
+    fun loadAllianceBlocIntoScene(sceneId: String, blocId: String, colorHex: Int? = null) {
+        val scene = _project.value.scenes.firstOrNull { it.id == sceneId } ?: return
+        val bloc = GeopoliticalBlocsCatalog.allBlocs.firstOrNull { it.id == blocId } ?: return
+        val chosenColor = colorHex ?: bloc.defaultColorHex
+        val layers = bloc.members.map { HighlightedCountryLayer(it, chosenColor) }
+        pushUndoSnapshot(_project.value)
+        updateScene(
+            scene.copy(
+                sceneType = SceneType.COUNTRY_HIGHLIGHT,
+                placeName = bloc.displayNameEn,
+                subtitle = "${bloc.displayNameBn} (${bloc.members.size} countries)",
+                highlightCountry = bloc.members.firstOrNull(),
+                extraHighlightCountries = layers,
+                blocBadgeTitle = bloc.displayNameBn,
+                borderColorHex = chosenColor,
+                zoom = if (bloc.id in listOf("NATO", "BRICS", "OIC", "G20", "QUAD")) 2.2f else 3.8f
+            )
+        )
+        _statusToast.value = "${bloc.displayNameBn} (${bloc.members.size}টি দেশ) লোড হয়েছে!"
+    }
+
+    fun applyPlaceFromPicker(purpose: PlacePickerPurpose, place: PlaceEntry) {
+        val selected = _project.value.scenes.firstOrNull { it.id == _selectedSceneId.value }
+        when (purpose) {
+            PlacePickerPurpose.ADD_PLACE_SCENE -> addPlaceScene(place, asCountryHighlight = false)
+            PlacePickerPurpose.ADD_COUNTRY_SCENE -> addPlaceScene(place, asCountryHighlight = true)
+            PlacePickerPurpose.SET_ORIGIN -> if (selected != null) {
+                pushUndoSnapshot(_project.value)
+                updateScene(
+                    selected.copy(
+                        sceneType = SceneType.ROUTE_JOURNEY,
+                        originName = place.nameEn,
+                        originLat = place.lat,
+                        originLon = place.lon
+                    )
+                )
+            }
+            PlacePickerPurpose.SET_DESTINATION -> if (selected != null) {
+                pushUndoSnapshot(_project.value)
+                updateScene(
+                    selected.copy(
+                        placeName = place.nameEn,
+                        subtitle = if (place.nameBn != place.nameEn) "${place.nameBn} • ${place.country}" else place.country,
+                        lat = place.lat,
+                        lon = place.lon
+                    )
+                )
+            }
+            PlacePickerPurpose.ADD_WAYPOINT -> if (selected != null) {
+                pushUndoSnapshot(_project.value)
+                updateScene(
+                    selected.copy(
+                        sceneType = SceneType.ROUTE_JOURNEY,
+                        routeWaypoints = selected.routeWaypoints + RouteWaypoint(place.nameEn, place.lat, place.lon)
+                    )
+                )
+            }
+            PlacePickerPurpose.ADD_EXTRA_COUNTRY -> if (selected != null) {
+                val palette = listOf(0xFFFF3B30.toInt(), 0xFF2979FF.toInt(), 0xFF00E676.toInt(), 0xFFFFD600.toInt(), 0xFFFF9100.toInt(), 0xFFE040FB.toInt())
+                val color = palette[selected.extraHighlightCountries.size % palette.size]
+                if (selected.extraHighlightCountries.none { it.countryName.equals(place.nameEn, ignoreCase = true) }) {
+                    pushUndoSnapshot(_project.value)
+                    updateScene(
+                        selected.copy(
+                            extraHighlightCountries = selected.extraHighlightCountries + HighlightedCountryLayer(place.nameEn, color)
+                        )
+                    )
+                }
+            }
+            PlacePickerPurpose.ADD_COMPARE_COUNTRY -> if (selected != null) {
+                if (selected.comparisonCountries.none { it.equals(place.nameEn, ignoreCase = true) }) {
+                    pushUndoSnapshot(_project.value)
+                    updateScene(
+                        selected.copy(
+                            sceneType = SceneType.COUNTRY_COMPARISON,
+                            comparisonCountries = (selected.comparisonCountries + place.nameEn).take(4)
+                        )
+                    )
+                }
+            }
+        }
     }
 
     fun teachCustomPlace(

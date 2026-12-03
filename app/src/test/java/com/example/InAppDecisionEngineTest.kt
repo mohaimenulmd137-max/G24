@@ -976,4 +976,84 @@ class InAppDecisionEngineTest {
         assertEquals(2160, w11)
         assertEquals(2160, h11)
     }
+
+    @Test
+    fun voxDocumentaryAnimationsFlowArrowVehicles3DPopOutCinemaAndCounterWork() {
+        val tankFlow = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ঢাকা থেকে চট্টগ্রাম ট্যাংক ফ্লো অ্যারো ৮ সেকেন্ড",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertEquals(VehicleType.TANK, tankFlow.vehicleType)
+        assertEquals(TrailLineStyle.FLOW_ARROW, tankFlow.trailLineStyle)
+
+        val subRes = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ঢাকা থেকে জাপান সাবমেরিন ৬ সেকেন্ড",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertEquals(VehicleType.SUBMARINE, subRes.vehicleType)
+
+        val satRes = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "জাপান থেকে আমেরিকা গোয়েন্দা স্যাটেলাইট পাঠাও ৫ সেকেন্ড",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertEquals(VehicleType.SATELLITE, satRes.vehicleType)
+
+        val popOutCinema = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ থ্রিডি ভাসিয়ে দেখাও সিনেমা মোড স্লো জুম ১০ সেকেন্ড",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals("Bangladesh", popOutCinema.placeName)
+        assertEquals(SceneType.COUNTRY_HIGHLIGHT, popOutCinema.sceneType)
+        assertTrue(popOutCinema.countryPopOut3D)
+        assertTrue(popOutCinema.cinematicFrame)
+        assertTrue(popOutCinema.kenBurnsDrift)
+
+        val counterScene = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ভারত দেখাও এবং কাউন্টার দেখাও: সৈন্য সংখ্যা ০ থেকে ১৬৫০০০ ৮ সেকেন্ড",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals("India", counterScene.placeName)
+        assertNotNull(counterScene.statCounter)
+        assertEquals("সৈন্য সংখ্যা", counterScene.statCounter?.label)
+        assertEquals(0.0, counterScene.statCounter?.startValue ?: -1.0, 0.01)
+        assertEquals(165000.0, counterScene.statCounter?.endValue ?: -1.0, 0.01)
+
+        val followUpCinema = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "এখানে সিনেমা মোড দাও",
+            currentProject = VideoProject(scenes = listOf(tankFlow))
+        ).project.scenes.last()
+        assertTrue(followUpCinema.cinematicFrame)
+    }
+
+    @Test
+    fun expandedNaturalBengaliAndSttVoicePhrasesTriggerAnimations() {
+        val smooth3dMap = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বাংলাদেশ থ্রিডি ম্যাপ খুব সুন্দর ভাবে ইসমতলে ধীরে ধীরে ক্যামেরা জুম সিনেমা দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals("Bangladesh", smooth3dMap.placeName)
+        assertTrue(smooth3dMap.countryPopOut3D)
+        assertTrue(smooth3dMap.kenBurnsDrift)
+        assertTrue(smooth3dMap.cinematicFrame)
+
+        val liveCountNoExplicitRange = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ভারতের লাইভ সংখ্যা দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes.first()
+        assertEquals("India", liveCountNoExplicitRange.placeName)
+        assertNotNull(liveCountNoExplicitRange.statCounter)
+
+        val tankAttack = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "ঢাকা থেকে চট্টগ্রাম ট্যাঙ্ক বহর তীরের মত এগোবে",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertEquals(VehicleType.TANK, tankAttack.vehicleType)
+        assertEquals(TrailLineStyle.FLOW_ARROW, tankAttack.trailLineStyle)
+
+        val subUnder = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "চট্টগ্রাম থেকে জাপান ডুবোজাহাজ পানির নিচ দিয়ে যাবে",
+            currentProject = VideoProject()
+        ).project.scenes.last()
+        assertEquals(VehicleType.SUBMARINE, subUnder.vehicleType)
+    }
 }

@@ -77,6 +77,7 @@ import com.example.ui.components.LiveGpsPanel
 import com.example.ui.components.MapPreviewViewport
 import com.example.ui.components.PlaceSearchSheet
 import com.example.ui.components.ProjectsSheet
+import com.example.ui.components.QuickLocationSearchBar
 import com.example.ui.components.TeachPlaceDialog
 import com.example.ui.components.TimelineEditorPanel
 import com.example.ui.theme.StrokeSubtle
@@ -85,6 +86,7 @@ import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.TelemetryCyan
 import com.example.viewmodel.GeoMotionViewModel
+import com.example.viewmodel.PlacePickerPurpose
 import com.example.viewmodel.StudioTab
 import kotlinx.coroutines.launch
 
@@ -112,14 +114,19 @@ fun GeoMotionStudioScreen(
     val stepByStepMode by viewModel.stepByStepMode.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
     val tileVersion by viewModel.tileEngine.tileVersion.collectAsStateWithLifecycle()
+    val previewInteractionMode by viewModel.previewInteractionMode.collectAsStateWithLifecycle()
+    val dragLabelTarget by viewModel.dragLabelTarget.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
+    val isSnappingRoad by viewModel.isSnappingRoad.collectAsStateWithLifecycle()
 
     val isGpsTracking by viewModel.locationTracker.isTracking.collectAsStateWithLifecycle()
     val gpsStatus by viewModel.locationTracker.status.collectAsStateWithLifecycle()
     val gpsPoints by viewModel.locationTracker.points.collectAsStateWithLifecycle()
     val gpsDistanceKm by viewModel.locationTracker.totalDistanceKm.collectAsStateWithLifecycle()
 
-    var showPlaceSearch by remember { mutableStateOf(false) }
-    var searchAsCountryHighlight by remember { mutableStateOf(false) }
+    var placePickerPurpose by remember { mutableStateOf<PlacePickerPurpose?>(null) }
     var showProjectsSheet by remember { mutableStateOf(false) }
     var showExportOptions by remember { mutableStateOf(false) }
     var showTeachDialog by remember { mutableStateOf(false) }
@@ -305,12 +312,86 @@ fun GeoMotionStudioScreen(
         ) {
             val isWide = maxWidth >= 700.dp
 
-            if (isWide) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier.weight(1.1f).fillMaxHeight(),
-                        contentAlignment = Alignment.Center
-                    ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                QuickLocationSearchBar(
+                    query = searchQuery,
+                    results = searchResults,
+                    isSearchingOnline = isSearchingOnline,
+                    onQueryChange = { viewModel.updateSearchQuery(it) },
+                    onClear = { viewModel.clearSearch() },
+                    onSearchOnline = { viewModel.searchOnlinePlaces() },
+                    onJumpToPlace = { viewModel.jumpToSearchedPlace(it) },
+                    onAddFlyScene = { viewModel.addPlaceScene(it, asCountryHighlight = false) },
+                    onAddCountryScene = { viewModel.addPlaceScene(it, asCountryHighlight = true) }
+                )
+
+                if (isWide) {
+                    Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        Box(
+                            modifier = Modifier.weight(1.1f).fillMaxHeight(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MapPreviewViewport(
+                                project = project,
+                                renderer = viewModel.renderer,
+                                tileVersion = tileVersion,
+                                currentTimeMs = currentTimeMs,
+                                isPlaying = isPlaying,
+                                manualCamera = manualCamera,
+                                previewInteractionMode = previewInteractionMode,
+                                dragLabelTarget = dragLabelTarget,
+                                onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
+                                onSetDragTarget = { viewModel.setDragLabelTarget(it) },
+                                onTogglePlayPause = { viewModel.togglePlayPause() },
+                                onRestart = { viewModel.seekTo(0L); viewModel.startPlayback() },
+                                onSeekTo = { viewModel.seekTo(it) },
+                                onPanZoom = { dx, dy, zoom, w, h -> viewModel.panAndZoomCamera(dx, dy, zoom, w, h) },
+                                onMapTap = { x, y, w, h -> viewModel.onMapTapAt(x, y, w, h) },
+                                onOverlayDrag = { dx, dy, w, h -> viewModel.onOverlayDrag(dx, dy, w, h) },
+                                onFinishOverlayDrag = { viewModel.finishOverlayDragPersist() },
+                                onResetManualCamera = { viewModel.resetManualCamera() },
+                                onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
+                            )
+                        }
+                        Box(modifier = Modifier.weight(0.9f).fillMaxHeight()) {
+                            ActiveTabContent(
+                                activeTab = activeTab,
+                                viewModel = viewModel,
+                                promptText = promptText,
+                                isListeningVoice = isListeningVoice,
+                                stepByStepMode = stepByStepMode,
+                                project = project,
+                                decisionReport = decisionReport,
+                                adaptiveMemory = adaptiveMemory,
+                                currentTimeMs = currentTimeMs,
+                                audioBusy = audioBusy,
+                                selectedSceneId = selectedSceneId,
+                                previewInteractionMode = previewInteractionMode,
+                                dragLabelTarget = dragLabelTarget,
+                                isSnappingRoad = isSnappingRoad,
+                                isGpsTracking = isGpsTracking,
+                                gpsStatus = gpsStatus,
+                                gpsPoints = gpsPoints,
+                                gpsDistanceKm = gpsDistanceKm,
+                                onVoiceClick = {
+                                    val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic) startVoiceRecognition() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                onUploadAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                                onOpenPlacePicker = { purpose -> placePickerPurpose = purpose },
+                                onOpenTeachDialog = { showTeachDialog = true },
+                                onExportBrain = { exportBrainLauncher.launch("geomotion_brain_backup.json") },
+                                onImportBrain = { importBrainLauncher.launch(arrayOf("application/json", "text/*")) },
+                                onStartGps = {
+                                    val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                    if (hasLoc) viewModel.locationTracker.startTracking()
+                                    else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         MapPreviewViewport(
                             project = project,
                             renderer = viewModel.renderer,
@@ -318,115 +399,85 @@ fun GeoMotionStudioScreen(
                             currentTimeMs = currentTimeMs,
                             isPlaying = isPlaying,
                             manualCamera = manualCamera,
+                            previewInteractionMode = previewInteractionMode,
+                            dragLabelTarget = dragLabelTarget,
+                            onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
+                            onSetDragTarget = { viewModel.setDragLabelTarget(it) },
                             onTogglePlayPause = { viewModel.togglePlayPause() },
                             onRestart = { viewModel.seekTo(0L); viewModel.startPlayback() },
                             onSeekTo = { viewModel.seekTo(it) },
                             onPanZoom = { dx, dy, zoom, w, h -> viewModel.panAndZoomCamera(dx, dy, zoom, w, h) },
+                            onMapTap = { x, y, w, h -> viewModel.onMapTapAt(x, y, w, h) },
+                            onOverlayDrag = { dx, dy, w, h -> viewModel.onOverlayDrag(dx, dy, w, h) },
+                            onFinishOverlayDrag = { viewModel.finishOverlayDragPersist() },
                             onResetManualCamera = { viewModel.resetManualCamera() },
                             onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
                         )
-                    }
-                    Box(modifier = Modifier.weight(0.9f).fillMaxHeight()) {
-                        ActiveTabContent(
-                            activeTab = activeTab,
-                            viewModel = viewModel,
-                            promptText = promptText,
-                            isListeningVoice = isListeningVoice,
-                            stepByStepMode = stepByStepMode,
-                            project = project,
-                            decisionReport = decisionReport,
-                            adaptiveMemory = adaptiveMemory,
-                            currentTimeMs = currentTimeMs,
-                            audioBusy = audioBusy,
-                            selectedSceneId = selectedSceneId,
-                            isGpsTracking = isGpsTracking,
-                            gpsStatus = gpsStatus,
-                            gpsPoints = gpsPoints,
-                            gpsDistanceKm = gpsDistanceKm,
-                            onVoiceClick = {
-                                val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                if (hasMic) startVoiceRecognition() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            onUploadAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
-                            onOpenPlaceSearch = { asCountry ->
-                                searchAsCountryHighlight = asCountry
-                                showPlaceSearch = true
-                            },
-                            onOpenTeachDialog = { showTeachDialog = true },
-                            onExportBrain = { exportBrainLauncher.launch("geomotion_brain_backup.json") },
-                            onImportBrain = { importBrainLauncher.launch(arrayOf("application/json", "text/*")) },
-                            onStartGps = {
-                                val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                                if (hasLoc) viewModel.locationTracker.startTracking()
-                                else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                            }
-                        )
-                    }
-                }
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    MapPreviewViewport(
-                        project = project,
-                        renderer = viewModel.renderer,
-                        tileVersion = tileVersion,
-                        currentTimeMs = currentTimeMs,
-                        isPlaying = isPlaying,
-                        manualCamera = manualCamera,
-                        onTogglePlayPause = { viewModel.togglePlayPause() },
-                        onRestart = { viewModel.seekTo(0L); viewModel.startPlayback() },
-                        onSeekTo = { viewModel.seekTo(it) },
-                        onPanZoom = { dx, dy, zoom, w, h -> viewModel.panAndZoomCamera(dx, dy, zoom, w, h) },
-                        onResetManualCamera = { viewModel.resetManualCamera() },
-                        onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
-                    )
 
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        ActiveTabContent(
-                            activeTab = activeTab,
-                            viewModel = viewModel,
-                            promptText = promptText,
-                            isListeningVoice = isListeningVoice,
-                            stepByStepMode = stepByStepMode,
-                            project = project,
-                            decisionReport = decisionReport,
-                            adaptiveMemory = adaptiveMemory,
-                            currentTimeMs = currentTimeMs,
-                            audioBusy = audioBusy,
-                            selectedSceneId = selectedSceneId,
-                            isGpsTracking = isGpsTracking,
-                            gpsStatus = gpsStatus,
-                            gpsPoints = gpsPoints,
-                            gpsDistanceKm = gpsDistanceKm,
-                            onVoiceClick = {
-                                val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                if (hasMic) startVoiceRecognition() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            onUploadAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
-                            onOpenPlaceSearch = { asCountry ->
-                                searchAsCountryHighlight = asCountry
-                                showPlaceSearch = true
-                            },
-                            onOpenTeachDialog = { showTeachDialog = true },
-                            onExportBrain = { exportBrainLauncher.launch("geomotion_brain_backup.json") },
-                            onImportBrain = { importBrainLauncher.launch(arrayOf("application/json", "text/*")) },
-                            onStartGps = {
-                                val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                                if (hasLoc) viewModel.locationTracker.startTracking()
-                                else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                            }
-                        )
+                        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            ActiveTabContent(
+                                activeTab = activeTab,
+                                viewModel = viewModel,
+                                promptText = promptText,
+                                isListeningVoice = isListeningVoice,
+                                stepByStepMode = stepByStepMode,
+                                project = project,
+                                decisionReport = decisionReport,
+                                adaptiveMemory = adaptiveMemory,
+                                currentTimeMs = currentTimeMs,
+                                audioBusy = audioBusy,
+                                selectedSceneId = selectedSceneId,
+                                previewInteractionMode = previewInteractionMode,
+                                dragLabelTarget = dragLabelTarget,
+                                isSnappingRoad = isSnappingRoad,
+                                isGpsTracking = isGpsTracking,
+                                gpsStatus = gpsStatus,
+                                gpsPoints = gpsPoints,
+                                gpsDistanceKm = gpsDistanceKm,
+                                onVoiceClick = {
+                                    val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic) startVoiceRecognition() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                onUploadAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                                onOpenPlacePicker = { purpose -> placePickerPurpose = purpose },
+                                onOpenTeachDialog = { showTeachDialog = true },
+                                onExportBrain = { exportBrainLauncher.launch("geomotion_brain_backup.json") },
+                                onImportBrain = { importBrainLauncher.launch(arrayOf("application/json", "text/*")) },
+                                onStartGps = {
+                                    val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                    if (hasLoc) viewModel.locationTracker.startTracking()
+                                    else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    if (showPlaceSearch) {
+    val activePicker = placePickerPurpose
+    if (activePicker != null) {
+        val pickerTitle = when (activePicker) {
+            PlacePickerPurpose.ADD_PLACE_SCENE -> "Add Place / Route Stop"
+            PlacePickerPurpose.ADD_COUNTRY_SCENE -> "Select Country to Highlight"
+            PlacePickerPurpose.SET_ORIGIN -> "Select Origin (শুরুর জায়গা)"
+            PlacePickerPurpose.SET_DESTINATION -> "Select Destination (গন্তব্য)"
+            PlacePickerPurpose.ADD_WAYPOINT -> "Add Road Waypoint (মাঝের পয়েন্ট)"
+            PlacePickerPurpose.ADD_EXTRA_COUNTRY -> "Add Country Border Layer"
+            PlacePickerPurpose.ADD_COMPARE_COUNTRY -> "Add Country to Compare"
+        }
+        val asCountry = activePicker in listOf(
+            PlacePickerPurpose.ADD_COUNTRY_SCENE,
+            PlacePickerPurpose.ADD_EXTRA_COUNTRY,
+            PlacePickerPurpose.ADD_COMPARE_COUNTRY
+        )
         PlaceSearchSheet(
-            asCountryHighlight = searchAsCountryHighlight,
+            title = pickerTitle,
+            asCountryHighlight = asCountry,
             extraPlaces = adaptiveMemory.learnedPlaces,
-            onDismiss = { showPlaceSearch = false },
-            onSelectPlace = { viewModel.addPlaceScene(it, asCountryHighlight = searchAsCountryHighlight) },
+            onDismiss = { placePickerPurpose = null },
+            onSelectPlace = { viewModel.applyPlaceFromPicker(activePicker, it) },
             onAddCustomCoordinate = { name, lat, lon ->
                 viewModel.addCoordinateScene(name, "Custom Coordinate", lat, lon)
             }
@@ -586,13 +637,16 @@ private fun ActiveTabContent(
     currentTimeMs: Long,
     audioBusy: Boolean,
     selectedSceneId: String?,
+    previewInteractionMode: com.example.viewmodel.PreviewInteractionMode,
+    dragLabelTarget: com.example.viewmodel.DragLabelTarget,
+    isSnappingRoad: Boolean,
     isGpsTracking: Boolean,
     gpsStatus: com.example.engine.LocationTracker.TrackingStatus,
     gpsPoints: List<com.example.model.GpsPoint>,
     gpsDistanceKm: Double,
     onVoiceClick: () -> Unit,
     onUploadAudio: () -> Unit,
-    onOpenPlaceSearch: (asCountryHighlight: Boolean) -> Unit,
+    onOpenPlacePicker: (PlacePickerPurpose) -> Unit,
     onOpenTeachDialog: () -> Unit,
     onExportBrain: () -> Unit,
     onImportBrain: () -> Unit,
@@ -633,8 +687,13 @@ private fun ActiveTabContent(
         StudioTab.TIMELINE -> TimelineEditorPanel(
             project = project,
             selectedSceneId = selectedSceneId,
+            previewInteractionMode = previewInteractionMode,
+            dragLabelTarget = dragLabelTarget,
+            isSnappingRoad = isSnappingRoad,
             onSelectScene = { viewModel.selectScene(it) },
-            onAddPlaceSceneClick = { asCountry -> onOpenPlaceSearch(asCountry) },
+            onAddPlaceSceneClick = { asCountry ->
+                onOpenPlacePicker(if (asCountry) PlacePickerPurpose.ADD_COUNTRY_SCENE else PlacePickerPurpose.ADD_PLACE_SCENE)
+            },
             onAddBlankPauseClick = { viewModel.addBlankPauseScene() },
             onAddTitleCardClick = { viewModel.addTitleCardScene() },
             onUpdateScene = { viewModel.updateScene(it) },
@@ -642,6 +701,13 @@ private fun ActiveTabContent(
             onDuplicateScene = { viewModel.duplicateScene(it) },
             onDeleteScene = { viewModel.deleteScene(it) },
             onMoveScene = { idx, delta -> viewModel.moveScene(idx, delta) },
+            onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
+            onSetDragTarget = { viewModel.setDragLabelTarget(it) },
+            onOpenPickerForScene = onOpenPlacePicker,
+            onSnapRealRoad = { viewModel.snapSelectedSceneToRealRoad(it) },
+            onCapturePreviewCamera = { viewModel.captureCurrentPreviewCameraToScene(it) },
+            onLoadBloc = { scId, blocId -> viewModel.loadAllianceBlocIntoScene(scId, blocId) },
+            onApplyStyleToAll = { viewModel.applyStyleAndCameraToAllScenes(it) },
             onSelectRouteStyle = { viewModel.setRouteStyle(it) },
             onToggleRealTiles = { viewModel.toggleRealMapTiles() },
             onToggleGrid = { viewModel.toggleGrid() },

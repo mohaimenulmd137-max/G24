@@ -1,9 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,15 +21,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.AddRoad
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,11 +63,14 @@ import com.example.engine.MapCanvasRenderer
 import com.example.model.VideoProject
 import com.example.model.formatDurationHms
 import com.example.ui.theme.BeatCoral
+import com.example.ui.theme.RouteAmber
+import com.example.ui.theme.StrokeSubtle
 import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceElevated
-import com.example.ui.theme.StrokeSubtle
 import com.example.ui.theme.TelemetryCyan
+import com.example.viewmodel.DragLabelTarget
+import com.example.viewmodel.PreviewInteractionMode
 
 @Composable
 fun MapPreviewViewport(
@@ -67,10 +80,17 @@ fun MapPreviewViewport(
     currentTimeMs: Long,
     isPlaying: Boolean,
     manualCamera: MapCanvasRenderer.CameraState?,
+    previewInteractionMode: PreviewInteractionMode,
+    dragLabelTarget: DragLabelTarget,
+    onSetInteractionMode: (PreviewInteractionMode) -> Unit,
+    onSetDragTarget: (DragLabelTarget) -> Unit,
     onTogglePlayPause: () -> Unit,
     onRestart: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onPanZoom: (dx: Float, dy: Float, zoom: Float, width: Float, height: Float) -> Unit,
+    onMapTap: (x: Float, y: Float, width: Float, height: Float) -> Unit,
+    onOverlayDrag: (dx: Float, dy: Float, width: Float, height: Float) -> Unit,
+    onFinishOverlayDrag: () -> Unit,
     onResetManualCamera: () -> Unit,
     onPinCurrentSpot: () -> Unit,
     modifier: Modifier = Modifier
@@ -81,12 +101,12 @@ fun MapPreviewViewport(
         modifier = modifier
             .fillMaxWidth()
             .background(StudioObsidian)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(226.dp),
+                .height(216.dp),
             contentAlignment = Alignment.Center
         ) {
             val targetRatio = project.aspectRatio.ratio
@@ -104,22 +124,58 @@ fun MapPreviewViewport(
             Box(
                 modifier = frameModifier
                     .clip(RoundedCornerShape(16.dp))
-                    .border(1.5.dp, StrokeSubtle, RoundedCornerShape(16.dp))
+                    .border(
+                        width = if (previewInteractionMode == PreviewInteractionMode.CAMERA) 1.5.dp else 2.dp,
+                        color = when (previewInteractionMode) {
+                            PreviewInteractionMode.CAMERA -> StrokeSubtle
+                            PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> RouteAmber
+                            PreviewInteractionMode.DRAG_LABEL -> TelemetryCyan
+                        },
+                        shape = RoundedCornerShape(16.dp)
+                    )
                     .onSizeChanged { canvasSize = it }
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            onPanZoom(
-                                pan.x,
-                                pan.y,
-                                zoom,
-                                canvasSize.width.toFloat(),
-                                canvasSize.height.toFloat()
-                            )
+                    .pointerInput(previewInteractionMode) {
+                        when (previewInteractionMode) {
+                            PreviewInteractionMode.CAMERA -> {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    onPanZoom(
+                                        pan.x,
+                                        pan.y,
+                                        zoom,
+                                        canvasSize.width.toFloat(),
+                                        canvasSize.height.toFloat()
+                                    )
+                                }
+                            }
+                            PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> {
+                                detectTapGestures { offset ->
+                                    onMapTap(
+                                        offset.x,
+                                        offset.y,
+                                        canvasSize.width.toFloat(),
+                                        canvasSize.height.toFloat()
+                                    )
+                                }
+                            }
+                            PreviewInteractionMode.DRAG_LABEL -> {
+                                detectDragGestures(
+                                    onDragEnd = { onFinishOverlayDrag() },
+                                    onDragCancel = { onFinishOverlayDrag() },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        onOverlayDrag(
+                                            dragAmount.x,
+                                            dragAmount.y,
+                                            canvasSize.width.toFloat(),
+                                            canvasSize.height.toFloat()
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    // Read tileVersion so Compose invalidates and redraws when real map tiles arrive
                     @Suppress("UNUSED_VARIABLE")
                     val tv = tileVersion
                     drawIntoCanvas { canvas ->
@@ -131,6 +187,32 @@ fun MapPreviewViewport(
                             timeMs = currentTimeMs,
                             manualCameraOverride = manualCamera,
                             isExportMode = false
+                        )
+                    }
+                }
+
+                // Interactive Mode Hint Pill
+                if (previewInteractionMode != PreviewInteractionMode.CAMERA) {
+                    Surface(
+                        color = StudioObsidian.copy(alpha = 0.86f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (previewInteractionMode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) RouteAmber else TelemetryCyan
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 6.dp)
+                    ) {
+                        Text(
+                            text = if (previewInteractionMode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) {
+                                "Tap map to plot road points • Done -> Camera"
+                            } else {
+                                "Drag screen to move ${dragLabelTarget.label}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -169,7 +251,46 @@ fun MapPreviewViewport(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        // Quick Preview Mode Switcher + Drag Target Chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PreviewInteractionMode.entries.forEach { mode ->
+                val icon = when (mode) {
+                    PreviewInteractionMode.CAMERA -> Icons.Default.PanTool
+                    PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> Icons.Default.AddRoad
+                    PreviewInteractionMode.DRAG_LABEL -> Icons.Default.OpenWith
+                }
+                FilterChip(
+                    selected = previewInteractionMode == mode,
+                    onClick = { onSetInteractionMode(mode) },
+                    leadingIcon = { Icon(icon, mode.label, modifier = Modifier.size(14.dp)) },
+                    label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = if (mode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) RouteAmber else TelemetryCyan,
+                        selectedLabelColor = StudioObsidian
+                    ),
+                    modifier = Modifier.height(30.dp).testTag("preview_mode_${mode.name}")
+                )
+            }
+            if (previewInteractionMode == PreviewInteractionMode.DRAG_LABEL) {
+                DragLabelTarget.entries.forEach { t ->
+                    FilterChip(
+                        selected = dragLabelTarget == t,
+                        onClick = { onSetDragTarget(t) },
+                        label = { Text(t.label, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.height(30.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
 
         Surface(
             color = StudioSurface,
@@ -187,7 +308,7 @@ fun MapPreviewViewport(
                 IconButton(
                     onClick = onTogglePlayPause,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .testTag("play_pause_button")
                 ) {
                     Icon(
@@ -200,7 +321,7 @@ fun MapPreviewViewport(
                 IconButton(
                     onClick = onRestart,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .testTag("restart_preview_button")
                 ) {
                     Icon(

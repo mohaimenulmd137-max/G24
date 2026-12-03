@@ -100,20 +100,29 @@ class RealMapTileEngine(context: Context) {
             if (scene.sceneType == SceneType.BLANK_PAUSE) return@forEach
             val style = scene.mapStyleOverride ?: project.mapStyle
             val z = (scene.zoom.toInt() + tileZoomBoost).coerceIn(2, 17)
-            // Preload destination neighborhood + regional overview zoom
+            val points = buildList {
+                add(scene.lat to scene.lon)
+                if (scene.originLat != null && scene.originLon != null) {
+                    add(scene.originLat to scene.originLon)
+                }
+                scene.routeWaypoints.forEach { wp -> add(wp.lat to wp.lon) }
+            }
+            // Preload destination neighborhood + waypoints + regional overview zoom
             val zoomLevels = listOf(z, (z - 3).coerceAtLeast(2), 2).distinct()
             for (zl in zoomLevels) {
                 val n = 1 shl zl
-                val cx = lonToTileX(scene.lon, zl)
-                val cy = latToTileY(scene.lat, zl)
-                val radius = if (zl == z) 2 else 1
-                for (dx in -radius..radius) {
-                    for (dy in -radius..radius) {
-                        val tx = ((cx + dx) % n + n) % n
-                        val ty = (cy + dy).coerceIn(0, n - 1)
-                        tasks.add(TileSpec(style, zl, tx, ty, false))
-                        if (style == MapStyle.SATELLITE_HYBRID) {
-                            tasks.add(TileSpec(style, zl, tx, ty, true))
+                val radius = if (zl == z && points.size == 1) 2 else 1
+                for ((pLat, pLon) in points) {
+                    val cx = lonToTileX(pLon, zl)
+                    val cy = latToTileY(pLat, zl)
+                    for (dx in -radius..radius) {
+                        for (dy in -radius..radius) {
+                            val tx = ((cx + dx) % n + n) % n
+                            val ty = (cy + dy).coerceIn(0, n - 1)
+                            tasks.add(TileSpec(style, zl, tx, ty, false))
+                            if (style == MapStyle.SATELLITE_HYBRID) {
+                                tasks.add(TileSpec(style, zl, tx, ty, true))
+                            }
                         }
                     }
                 }

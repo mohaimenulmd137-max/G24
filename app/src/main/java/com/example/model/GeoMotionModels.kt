@@ -141,7 +141,10 @@ enum class VehicleType(val displayName: String, val bengaliName: String) {
     DRONE("Drone", "ড্রোন"),
     ARMY("Army Squad", "সেনাবাহিনী"),
     PEOPLE("People Group", "দলবল / মানুষ"),
-    MISSILE("Missile / Rocket", "মিসাইল / রকেট")
+    MISSILE("Missile / Rocket", "মিসাইল / রকেট"),
+    TANK("Tank", "ট্যাংক"),
+    SUBMARINE("Submarine", "সাবমেরিন"),
+    SATELLITE("Satellite", "স্যাটেলাইট")
 }
 
 enum class EasingCurve(val displayName: String) {
@@ -155,7 +158,8 @@ enum class TrailLineStyle(val displayName: String) {
     CURVED("Curved Arc"),
     SOLID("Solid Line"),
     DASHED("Dashed Path"),
-    GLOWING("Glowing Neon")
+    GLOWING("Glowing Neon"),
+    FLOW_ARROW("Flow Arrow (তীর পথ)")
 }
 
 enum class TrailDirection(val displayName: String) {
@@ -213,12 +217,21 @@ data class MarchingUnitLayer(
     val emergeFromMap: Boolean = true
 )
 
+data class RouteWaypoint(
+    val name: String = "",
+    val lat: Double,
+    val lon: Double
+)
+
 data class MapCalloutOverlay(
     val text: String,
     val targetLat: Double? = null,
     val targetLon: Double? = null,
     val isAlert: Boolean = false,
-    val colorHex: Int = 0xFFFF3B30.toInt()
+    val colorHex: Int = 0xFFFF3B30.toInt(),
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val textScale: Float = 1.0f
 )
 
 data class RangeRingOverlay(
@@ -228,6 +241,14 @@ data class RangeRingOverlay(
     val radiusKm: Double,
     val colorHex: Int = 0xFFFF3B30.toInt(),
     val showRadarSweep: Boolean = true
+)
+
+data class StatCounterOverlay(
+    val label: String,
+    val startValue: Double = 0.0,
+    val endValue: Double = 100.0,
+    val suffix: String = "",
+    val colorHex: Int = 0xFF00E5FF.toInt()
 )
 
 data class AnimationScene(
@@ -282,7 +303,27 @@ data class AnimationScene(
     val rangeRing: RangeRingOverlay? = null,
     val blocBadgeTitle: String? = null,
     val hookTitleText: String? = null,
-    val lowerThirdText: String? = null
+    val lowerThirdText: String? = null,
+    // Manual Studio Controls: Custom Origin, Road Waypoints, Icon/Text Sizing & Free Label Positioning
+    val originName: String? = null,
+    val originLat: Double? = null,
+    val originLon: Double? = null,
+    val routeWaypoints: List<RouteWaypoint> = emptyList(),
+    val iconScale: Float = 1.0f,
+    val labelScale: Float = 1.0f,
+    val labelOffsetX: Float = 0f,
+    val labelOffsetY: Float = 0f,
+    val labelColorHex: Int? = null,
+    val showPlaceLabel: Boolean = true,
+    val hookOffsetX: Float = 0f,
+    val hookOffsetY: Float = 0f,
+    val lowerThirdOffsetX: Float = 0f,
+    val lowerThirdOffsetY: Float = 0f,
+    // Documentary Pro Animation Effects
+    val countryPopOut3D: Boolean = false,
+    val kenBurnsDrift: Boolean = false,
+    val cinematicFrame: Boolean = false,
+    val statCounter: StatCounterOverlay? = null
 )
 
 data class GpsPoint(

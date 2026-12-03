@@ -6,6 +6,7 @@ import com.example.model.ActionSpeed
 import com.example.model.CameraFocusMode
 import com.example.model.HighlightStyle
 import com.example.model.LaunchPattern
+import com.example.model.StatCounterOverlay
 import com.example.model.TrailDirection
 import com.example.model.TrailLineStyle
 import com.example.model.VehicleType
@@ -112,6 +113,13 @@ object BrainLexicon {
         "উড়ে", "উড়ে", "যানবাহন", "ফ্লাইট", "flight path", "trade route", "trail", "route", "corridor", "connect", "link"
     )
 
+    val trailFlowArrowStems = listOf(
+        "ফ্লো অ্যারো", "ফ্লো এ্যারো", "তীর পথ", "তীরের পথ", "বড় তীর", "বড় তীর",
+        "আক্রমণ তীর", "আক্রমণের তীর", "করিডোর তীর", "তীর অ্যানিমেশন", "তীর চিহ্নের পথ",
+        "তীর দিয়ে পথ", "তীর দিয়ে পথ", "তীর দিয়ে রাস্তা", "তীরের মত", "তীরের মতো",
+        "চওড়া তীর", "চওড়া তীর", "ভক্স অ্যারো", "ভক্স স্টাইল",
+        "flow arrow", "battle arrow", "vox arrow", "animated arrow", "corridor arrow"
+    )
     val trailSolidStems = listOf("সলিড", "সরল", "একটানা", "সোজা লাইন", "solid line", "solid path", "solid")
     val trailDashedStems = listOf("ডটেড", "ড্যাশ", "ড্যাশড", "ভাঙা", "কাটা কাটা", "বিন্দু বিন্দু", "dotted", "dashed", "dash")
     val trailGlowStems = listOf("গ্লো", "চকচকে", "জ্বলজ্বলে", "নিয়ন", "নিয়ন", "আলোকিত", "উজ্জ্বল লাইন", "glow", "glowing", "neon")
@@ -286,6 +294,33 @@ object BrainLexicon {
         "ব্রেকিং", "ব্যানার", "subtitle", "caption", "lower third", "breaking", "ticker"
     )
 
+    // === SYSTEM 12: VOX / DOCUMENTARY POLISH & COUNTERS ===
+    val countryPopOut3DStems = listOf(
+        "থ্রিডি ম্যাপ", "3d ম্যাপ", "3d map", "থ্রিডি মানচিত্র", "থ্রিডি করে", "থ্রিডি স্টাইল", "থ্রিডি ভিউ",
+        "থ্রিডি ভাসিয়ে", "থ্রিডি ভাসিয়ে", "থ্রিডি পপ", "উপরে তুলে", "উপরে ভাস", "ভেসে উঠ",
+        "ভাসিয়ে দেখাও", "ভাসিয়ে দেখাও", "ভাসমান", "পপ আউট",
+        "pop out", "pop-out", "extrude", "3d lift", "3d pop"
+    )
+    val cinematicFrameStems = listOf(
+        "সিনেমা", "সিনেমা মোড", "সিনেমা বার", "সিনেমার মত", "সিনেমার মতো", "সিনেমা স্টাইল",
+        "সিনেম্যাটিক ফ্রেম", "সিনেমাটিক ফ্রেম", "সিনেম্যাটিক", "সিনেমাটিক", "সিনেমা ফ্রেম",
+        "মুভি মোড", "মুভি বার", "মুভির মত", "মুভির মতো", "ব্ল্যাক বার", "কালো বার",
+        "ডকুমেন্টারি ফ্রেম", "হলিউড স্টাইল",
+        "cinematic bar", "cinema bar", "cinema mode", "cinema", "letterbox", "cinema frame", "anamorphic", "movie bar"
+    )
+    val kenBurnsDriftStems = listOf(
+        "ইসমতলে", "ইসমুথলি", "স্মুথলি", "স্মুদলি", "স্মুথ", "স্মুদ", "সাবলীল", "মাখনের মত", "মাখনের মতো",
+        "ধীরে ধীরে ক্যামেরা", "ধীরে ধীরে জুম", "আস্তে আস্তে জুম", "ধীরে জুম", "আস্তে জুম",
+        "জুম হতে থাকুক", "জুম হতে থাকবে", "স্লো জুম", "স্লো ড্রিফট", "ডকুমেন্টারি জুম",
+        "ক্যামেরা ধীরে", "ধীরে কাছে", "আস্তে কাছে", "হালকা নড়তে থাকুক", "হালকা নড়তে থাকুক",
+        "smoothly", "ken burns", "slow drift", "slow zoom", "camera drift", "gentle zoom"
+    )
+    val statCounterStems = listOf(
+        "কাউন্টার", "মিটার", "গণনা", "বাড়তে থাকুক", "বাড়তে থাকুক", "বাড়তে থাকবে", "বাড়তে থাকবে",
+        "লাইভ সংখ্যা", "লাইভ লাইভ সংখ্যা", "লাইভ ডাটা", "লাইভ ডেটা", "লাইভ গণনা", "লাইভ মিটার", "গুনতে থাকুক",
+        "counter", "live counter", "live number", "live count", "live stat", "kpi", "stat counter"
+    )
+
     // === COLOR PALETTE TABLE ===
     val colorKeywordTable: List<Pair<List<String>, Int>> = listOf(
         listOf("লাল", "রক্তবর্ণ", "red", "crimson") to 0xFFFF3B30.toInt(),
@@ -309,6 +344,7 @@ object BrainLexicon {
     }
 
     fun inferTrailLineStyle(lower: String): TrailLineStyle = when {
+        trailFlowArrowStems.any { lower.contains(it) } -> TrailLineStyle.FLOW_ARROW
         trailDashedStems.any { lower.contains(it) } -> TrailLineStyle.DASHED
         trailGlowStems.any { lower.contains(it) } -> TrailLineStyle.GLOWING
         trailSolidStems.any { lower.contains(it) } -> TrailLineStyle.SOLID
@@ -544,6 +580,21 @@ object BrainLexicon {
     fun inferVehicleOrNull(lower: String): VehicleType? = when {
         isRangeRadarClause(lower) -> VehicleType.NONE
         isMissileStrikeClause(lower) -> VehicleType.MISSILE
+        listOf(
+            "ট্যাংক", "ট্যাঙ্ক", "ট্যাংকের", "ট্যাঙ্কগুলো", "ট্যাংকগুলো", "আর্মার্ড", "আর্মার",
+            "সাঁজোয়া", "সাঁজোয়া", "যুদ্ধযান", "tank", "tanks", "armored", "panzer"
+        ).any { lower.contains(it) } -> VehicleType.TANK
+        listOf(
+            "সাবমেরিন", "সাব মেরিন", "সাবমেরিনগুলো", "ডুবোজাহাজ", "ডুবো জাহাজ",
+            "পানির নিচ", "সমুদ্রের নিচ", "submarine", "submarines", "u-boat", "underwater ship"
+        ).any { lower.contains(it) } -> VehicleType.SUBMARINE
+        listOf(
+            "উপগ্রহ", "কৃত্রিম উপগ্রহ", "গোয়েন্দা স্যাটেলাইট", "গোয়েন্দা স্যাটেলাইট", "স্পাই স্যাটেলাইট",
+            "নজরদারি স্যাটেলাইট", "অরবিট স্যাটেলাইট", "মহাকাশ থেকে", "নজরদারি",
+            "স্যাটেলাইট যাক", "স্যাটেলাইট যাবে", "স্যাটেলাইট পাঠাও", "স্যাটেলাইট উড়বে", "স্যাটেলাইট উড়বে",
+            "স্যাটেলাইট ঘুরবে", "স্যাটেলাইট দিয়ে", "স্যাটেলাইট দিয়ে",
+            "spy satellite", "orbital satellite", "launch satellite", "recon satellite"
+        ).any { lower.contains(it) } -> VehicleType.SATELLITE
         listOf("সেনাবাহিনী", "সৈন্য", "আর্মি", "ফৌজ", "যোদ্ধা", "army", "soldier", "troops", "military", "infantry")
             .any { lower.contains(it) } -> VehicleType.ARMY
         listOf("মানুষজন", "মানুষ", "চরিত্র", "দলবল", "জনগণ", "people", "crowd", "villagers", "marchers", "character")
@@ -693,6 +744,72 @@ object BrainLexicon {
         return null
     }
 
+    fun isCountryPopOut3DRequested(lower: String): Boolean =
+        countryPopOut3DStems.any { lower.contains(it) }
+
+    fun isCinematicFrameRequested(lower: String): Boolean =
+        cinematicFrameStems.any { lower.contains(it) }
+
+    fun isKenBurnsDriftRequested(lower: String): Boolean =
+        kenBurnsDriftStems.any { lower.contains(it) }
+
+    private fun normalizeBengaliDigitsInline(text: String): String {
+        val bn = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            val idx = bn.indexOf(ch)
+            sb.append(if (idx >= 0) ('0' + idx) else ch)
+        }
+        return sb.toString()
+    }
+
+    fun extractStatCounter(rawClause: String, lower: String): StatCounterOverlay? {
+        if (statCounterStems.none { lower.contains(it) }) return null
+        val normalizedRaw = normalizeBengaliDigitsInline(rawClause)
+        val rangeMatch = Regex(
+            """(\d+(?:\.\d+)?)\s*(?:থেকে|হতে|to|-|–|→)\s*(\d+(?:\.\d+)?)\s*([%$৳+A-Za-z\u0980-\u09FF]{0,14})"""
+        ).find(normalizedRaw)
+
+        if (rangeMatch == null) {
+            val fallbackLabel = normalizedRaw
+                .substringAfter(':', normalizedRaw)
+                .substringAfter('ঃ', normalizedRaw.substringAfter(':', normalizedRaw))
+                .replace(
+                    Regex("""(?i)(?:লাইভ\s*)?(?:লাইভ|সংখ্যা|কাউন্টার|মিটার|গণনা|ডাটা|ডেটা|বাড়তে থাকুক|বাড়তে থাকুক|live\s*counter|live\s*number|stat\s*counter|counter|kpi)\s*(?:দাও|দেখাও|করো|লেখো|লিখো|বানাও)?"""),
+                    ""
+                )
+                .trim(' ', ':', 'ঃ', '-', '"', '\'', '“', '”')
+                .take(36)
+            return StatCounterOverlay(
+                label = if (fallbackLabel.length in 2..36) fallbackLabel else "লাইভ সংখ্যা",
+                startValue = 0.0,
+                endValue = 100.0,
+                suffix = "%"
+            )
+        }
+
+        val startVal = rangeMatch.groupValues[1].toDoubleOrNull() ?: 0.0
+        val endVal = rangeMatch.groupValues[2].toDoubleOrNull() ?: return null
+        val suffixRaw = rangeMatch.groupValues[3]
+            .replace(Regex("""(?i)^(?:সেকেন্ড|মিনিট|ঘন্টা|ঘণ্টা|sec|secs|min|mins)$"""), "")
+            .trim()
+
+        val beforeRange = normalizedRaw.substring(0, rangeMatch.range.first)
+        val labelCandidate = beforeRange
+            .substringAfter(':', beforeRange)
+            .substringAfter('ঃ', beforeRange.substringAfter(':', beforeRange))
+            .replace(Regex("""(?i)(?:লাইভ\s*)?(?:লাইভ\s*সংখ্যা|কাউন্টার|মিটার|গণনা|live\s*counter|live\s*number|stat\s*counter|counter|kpi)\s*(?:দাও|দেখাও|করো|লেখো|লিখো|বানাও)?"""), "")
+            .trim(' ', ':', 'ঃ', '-', '"', '\'', '“', '”')
+            .take(40)
+
+        return StatCounterOverlay(
+            label = labelCandidate.ifBlank { "Live Stat" },
+            startValue = startVal,
+            endValue = endVal,
+            suffix = suffixRaw
+        )
+    }
+
     fun isClearAllCommand(lower: String): Boolean =
         clearTimelineStems.any { lower.contains(it) }
 
@@ -707,6 +824,11 @@ object BrainLexicon {
             hasCameraAngleCommand(clauseLower) ||
             isMissileStrikeClause(clauseLower) ||
             isRangeRadarClause(clauseLower) ||
+            isCountryPopOut3DRequested(clauseLower) ||
+            isCinematicFrameRequested(clauseLower) ||
+            isKenBurnsDriftRequested(clauseLower) ||
+            trailFlowArrowStems.any { clauseLower.contains(it) } ||
+            extractStatCounter(clauseLower, clauseLower) != null ||
             extractYearRange(clauseLower) != null ||
             GeopoliticalBlocsCatalog.findMatchingBlocs(clauseLower).isNotEmpty() ||
             GeopoliticalBlocsCatalog.hasGenericAllianceIntent(clauseLower) ||

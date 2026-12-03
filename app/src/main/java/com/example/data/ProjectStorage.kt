@@ -17,7 +17,9 @@ import com.example.model.MarchingUnitLayer
 import com.example.model.MarkerStyle
 import com.example.model.RangeRingOverlay
 import com.example.model.RouteStyle
+import com.example.model.RouteWaypoint
 import com.example.model.SceneType
+import com.example.model.StatCounterOverlay
 import com.example.data.StatMetric
 import com.example.model.TrailDirection
 import com.example.model.TrailLineStyle
@@ -149,6 +151,9 @@ class ProjectStorage(private val context: Context) {
                         if (c.targetLon != null) put("targetLon", c.targetLon)
                         put("isAlert", c.isAlert)
                         put("colorHex", c.colorHex)
+                        put("offsetX", c.offsetX.toDouble())
+                        put("offsetY", c.offsetY.toDouble())
+                        put("textScale", c.textScale.toDouble())
                     })
                 }
                 s.rangeRing?.let { r ->
@@ -164,6 +169,42 @@ class ProjectStorage(private val context: Context) {
                 if (s.blocBadgeTitle != null) put("blocBadgeTitle", s.blocBadgeTitle)
                 if (s.hookTitleText != null) put("hookTitleText", s.hookTitleText)
                 if (s.lowerThirdText != null) put("lowerThirdText", s.lowerThirdText)
+                if (s.originName != null) put("originName", s.originName)
+                if (s.originLat != null && s.originLon != null) {
+                    put("originLat", s.originLat)
+                    put("originLon", s.originLon)
+                }
+                val wpArr = JSONArray()
+                s.routeWaypoints.forEach { wp ->
+                    wpArr.put(JSONObject().apply {
+                        put("name", wp.name)
+                        put("lat", wp.lat)
+                        put("lon", wp.lon)
+                    })
+                }
+                put("routeWaypoints", wpArr)
+                put("iconScale", s.iconScale.toDouble())
+                put("labelScale", s.labelScale.toDouble())
+                put("labelOffsetX", s.labelOffsetX.toDouble())
+                put("labelOffsetY", s.labelOffsetY.toDouble())
+                if (s.labelColorHex != null) put("labelColorHex", s.labelColorHex)
+                put("showPlaceLabel", s.showPlaceLabel)
+                put("hookOffsetX", s.hookOffsetX.toDouble())
+                put("hookOffsetY", s.hookOffsetY.toDouble())
+                put("lowerThirdOffsetX", s.lowerThirdOffsetX.toDouble())
+                put("lowerThirdOffsetY", s.lowerThirdOffsetY.toDouble())
+                put("countryPopOut3D", s.countryPopOut3D)
+                put("kenBurnsDrift", s.kenBurnsDrift)
+                put("cinematicFrame", s.cinematicFrame)
+                s.statCounter?.let { sc ->
+                    put("statCounter", JSONObject().apply {
+                        put("label", sc.label)
+                        put("startValue", sc.startValue)
+                        put("endValue", sc.endValue)
+                        put("suffix", sc.suffix)
+                        put("colorHex", sc.colorHex)
+                    })
+                }
             })
         }
         put("scenes", scArr)
@@ -302,7 +343,10 @@ class ProjectStorage(private val context: Context) {
                             targetLat = if (c.has("targetLat")) c.optDouble("targetLat") else null,
                             targetLon = if (c.has("targetLon")) c.optDouble("targetLon") else null,
                             isAlert = c.optBoolean("isAlert", false),
-                            colorHex = c.optInt("colorHex", 0xFFFF3B30.toInt())
+                            colorHex = c.optInt("colorHex", 0xFFFF3B30.toInt()),
+                            offsetX = c.optDouble("offsetX", 0.0).toFloat(),
+                            offsetY = c.optDouble("offsetY", 0.0).toFloat(),
+                            textScale = c.optDouble("textScale", 1.0).toFloat().coerceIn(0.6f, 2.0f)
                         )
                     },
                     rangeRing = s.optJSONObject("rangeRing")?.let { r ->
@@ -317,7 +361,43 @@ class ProjectStorage(private val context: Context) {
                     },
                     blocBadgeTitle = s.optString("blocBadgeTitle", "").ifBlank { null },
                     hookTitleText = s.optString("hookTitleText", "").ifBlank { null },
-                    lowerThirdText = s.optString("lowerThirdText", "").ifBlank { null }
+                    lowerThirdText = s.optString("lowerThirdText", "").ifBlank { null },
+                    originName = s.optString("originName", "").ifBlank { null },
+                    originLat = if (s.has("originLat")) s.optDouble("originLat") else null,
+                    originLon = if (s.has("originLon")) s.optDouble("originLon") else null,
+                    routeWaypoints = (s.optJSONArray("routeWaypoints") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).mapNotNull { idx ->
+                            val wp = arr.optJSONObject(idx) ?: return@mapNotNull null
+                            RouteWaypoint(
+                                name = wp.optString("name", ""),
+                                lat = wp.optDouble("lat", 0.0),
+                                lon = wp.optDouble("lon", 0.0)
+                            )
+                        }
+                    },
+                    iconScale = s.optDouble("iconScale", 1.0).toFloat().coerceIn(0.5f, 2.5f),
+                    labelScale = s.optDouble("labelScale", 1.0).toFloat().coerceIn(0.6f, 2.0f),
+                    labelOffsetX = s.optDouble("labelOffsetX", 0.0).toFloat(),
+                    labelOffsetY = s.optDouble("labelOffsetY", 0.0).toFloat(),
+                    labelColorHex = if (s.has("labelColorHex")) s.optInt("labelColorHex") else null,
+                    showPlaceLabel = s.optBoolean("showPlaceLabel", true),
+                    hookOffsetX = s.optDouble("hookOffsetX", 0.0).toFloat(),
+                    hookOffsetY = s.optDouble("hookOffsetY", 0.0).toFloat(),
+                    lowerThirdOffsetX = s.optDouble("lowerThirdOffsetX", 0.0).toFloat(),
+                    lowerThirdOffsetY = s.optDouble("lowerThirdOffsetY", 0.0).toFloat(),
+                    countryPopOut3D = s.optBoolean("countryPopOut3D", false),
+                    kenBurnsDrift = s.optBoolean("kenBurnsDrift", false),
+                    cinematicFrame = s.optBoolean("cinematicFrame", false),
+                    statCounter = s.optJSONObject("statCounter")?.let { sc ->
+                        val lbl = sc.optString("label", "").ifBlank { return@let null }
+                        StatCounterOverlay(
+                            label = lbl,
+                            startValue = sc.optDouble("startValue", 0.0),
+                            endValue = sc.optDouble("endValue", 100.0),
+                            suffix = sc.optString("suffix", ""),
+                            colorHex = sc.optInt("colorHex", 0xFF00E5FF.toInt())
+                        )
+                    }
                 )
             )
         }

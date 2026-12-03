@@ -1,8 +1,14 @@
 package com.example.data
 
+import android.content.Context
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.util.concurrent.ConcurrentHashMap
+
 /**
- * Vector world coastlines, rivers, AND highlightable country boundary polygons
- * for offline fallback + GeoLayers-style Country Highlight illumination over real map tiles.
+ * Vector world coastlines, rivers, AND highlightable country boundary polygons.
+ * Loads survey-grade Natural Earth 1:10M multi-polygon borders from bundled binary asset
+ * (`world_borders_50m.bin`) so borders track real Satellite & OSM map tiles 1:1.
  */
 object WorldAtlasData {
 
@@ -16,13 +22,106 @@ object WorldAtlasData {
         val points: FloatArray
     )
 
-    fun findCountryHighlight(name: String?): FloatArray? {
-        if (name.isNullOrBlank()) return null
+    private val hqBorders = ConcurrentHashMap<String, List<FloatArray>>()
+    @Volatile
+    private var hqLoaded = false
+
+    private val countryAliases = mapOf(
+        "united states" to "united states of america",
+        "usa" to "united states of america",
+        "us" to "united states of america",
+        "uae" to "united arab emirates",
+        "dr congo" to "democratic republic of the congo",
+        "drc" to "democratic republic of the congo",
+        "congo" to "republic of the congo",
+        "tanzania" to "united republic of tanzania",
+        "czech republic" to "czechia",
+        "serbia" to "republic of serbia",
+        "east timor" to "timor-leste",
+        "ivory coast" to "ivory coast",
+        "cape verde" to "cabo verde",
+        "burma" to "myanmar",
+        "uk" to "united kingdom",
+        "britain" to "united kingdom"
+    )
+
+    fun loadHighResBorders(context: Context) {
+        if (hqLoaded) return
+        runCatching {
+            context.assets.open("world_borders_50m.bin").use { raw ->
+                loadHighResBordersFromStream(raw)
+            }
+        }
+    }
+
+    fun loadHighResBordersFromStream(raw: java.io.InputStream) {
+        if (hqLoaded) return
+        synchronized(this) {
+            if (hqLoaded) return
+            runCatching {
+                val dis = DataInputStream(BufferedInputStream(raw, 65536))
+                val magic = ByteArray(4)
+                dis.readFully(magic)
+                if (String(magic, Charsets.US_ASCII) != "GM50") return
+                val featureCount = dis.readInt()
+                for (i in 0 until featureCount) {
+                    val adminBytes = ByteArray(dis.readUnsignedShort())
+                    dis.readFully(adminBytes)
+                    val adminName = String(adminBytes, Charsets.UTF_8)
+
+                    val aliasCount = dis.readUnsignedShort()
+                    val aliases = ArrayList<String>(aliasCount)
+                    for (a in 0 until aliasCount) {
+                        val alBytes = ByteArray(dis.readUnsignedShort())
+                        dis.readFully(alBytes)
+                        aliases.add(String(alBytes, Charsets.UTF_8))
+                    }
+
+                    val ringCount = dis.readUnsignedShort()
+                    val rings = ArrayList<FloatArray>(ringCount)
+                    for (r in 0 until ringCount) {
+                        val ptCount = dis.readInt()
+                        val arr = FloatArray(ptCount * 2)
+                        for (p in 0 until ptCount) {
+                            arr[p * 2] = dis.readFloat()
+                            arr[p * 2 + 1] = dis.readFloat()
+                        }
+                        rings.add(arr)
+                    }
+
+                    if (rings.isNotEmpty()) {
+                        hqBorders[adminName.lowercase()] = rings
+                        for (al in aliases) {
+                            val key = al.lowercase()
+                            if (!hqBorders.containsKey(key)) {
+                                hqBorders[key] = rings
+                            }
+                        }
+                    }
+                }
+                hqLoaded = true
+            }
+        }
+    }
+
+    fun findCountryRings(name: String?): List<FloatArray> {
+        if (name.isNullOrBlank()) return emptyList()
+        val lower = name.trim().lowercase()
+        val canonical = countryAliases[lower] ?: lower
+        if (hqLoaded) {
+            hqBorders[canonical]?.let { return it }
+            hqBorders[lower]?.let { return it }
+        }
         val trimmed = name.trim()
-        countryHighlights[trimmed]?.let { return it }
+        countryHighlights[trimmed]?.let { return listOf(it) }
         val key = countryHighlights.keys.firstOrNull { it.equals(trimmed, ignoreCase = true) }
-        if (key != null) return countryHighlights[key]
-        return WorldCountryBorders.find(trimmed)
+        if (key != null) return listOf(countryHighlights.getValue(key))
+        WorldCountryBorders.find(trimmed)?.let { return listOf(it) }
+        return emptyList()
+    }
+
+    fun findCountryHighlight(name: String?): FloatArray? {
+        return findCountryRings(name).firstOrNull()
     }
 
     val countryHighlights: Map<String, FloatArray> by lazy {

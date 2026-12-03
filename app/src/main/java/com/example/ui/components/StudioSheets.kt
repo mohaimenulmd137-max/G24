@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.PlaceEntry
 import com.example.data.WorldPlaces
+import kotlinx.coroutines.launch
 import com.example.engine.AdaptivePreferenceEngine
 import com.example.model.ExportResolution
 import com.example.model.ExportUiState
@@ -76,6 +77,7 @@ import com.example.ui.theme.TelemetryCyan
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaceSearchSheet(
+    title: String = "Search Any Place on Earth",
     asCountryHighlight: Boolean,
     extraPlaces: List<PlaceEntry> = emptyList(),
     onDismiss: () -> Unit,
@@ -87,13 +89,21 @@ fun PlaceSearchSheet(
     var customLon by remember { mutableStateOf("") }
     var customName by remember { mutableStateOf("") }
     var showCustomCoord by remember { mutableStateOf(false) }
+    var onlineResults by remember { mutableStateOf<List<PlaceEntry>>(emptyList()) }
+    var isSearchingOnline by remember { mutableStateOf(false) }
+    val sheetScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    val results = remember(query, asCountryHighlight, extraPlaces) {
+    val localResults = remember(query, asCountryHighlight, extraPlaces) {
         val base = WorldPlaces.searchPlaces(query, limit = 40, extraPlaces = extraPlaces)
         if (asCountryHighlight && query.isBlank()) {
             base.filter { it.category == "Country" } + base.filter { it.category != "Country" }
         } else {
             base
+        }
+    }
+    val results = remember(localResults, onlineResults) {
+        (localResults + onlineResults).distinctBy {
+            "${it.nameEn.lowercase()}_${"%.2f".format(it.lat)}_${"%.2f".format(it.lon)}"
         }
     }
 
@@ -113,7 +123,7 @@ fun PlaceSearchSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (asCountryHighlight) "Select Country to Highlight" else "Search Any Place on Earth",
+                    text = if (asCountryHighlight && title == "Search Any Place on Earth") "Select Country to Highlight" else title,
                     style = MaterialTheme.typography.titleMedium
                 )
                 TextButton(onClick = { showCustomCoord = !showCustomCoord }) {
@@ -159,14 +169,39 @@ fun PlaceSearchSheet(
                     Text("Add Coordinate Scene")
                 }
             } else {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search city, country, landmark (বাংলা বা English)...") },
-                    leadingIcon = { Icon(Icons.Default.Search, "Search places") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("place_search_field")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = {
+                            query = it
+                            if (it.isBlank()) onlineResults = emptyList()
+                        },
+                        placeholder = { Text("Search city, country, landmark...") },
+                        leadingIcon = { Icon(Icons.Default.Search, "Search places") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("place_search_field")
+                    )
+                    if (query.trim().length >= 2) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!isSearchingOnline) {
+                                    isSearchingOnline = true
+                                    sheetScope.launch {
+                                        onlineResults = com.example.engine.GeoNetworkHelper.searchOnlinePlaces(query, limit = 10)
+                                        isSearchingOnline = false
+                                    }
+                                }
+                            },
+                            border = BorderStroke(1.dp, TelemetryCyan)
+                        ) {
+                            Text(if (isSearchingOnline) "..." else "Online", color = TelemetryCyan)
+                        }
+                    }
+                }
 
                 LazyColumn(
                     modifier = Modifier
@@ -569,6 +604,9 @@ fun TeachPlaceDialog(
             "VEHICLE_ARMY" to "সেনাবাহিনী (Army Squad)",
             "VEHICLE_PEOPLE" to "মানুষজন / দলবল (People)",
             "VEHICLE_MISSILE" to "মিসাইল / রকেট (Missile)",
+            "VEHICLE_TANK" to "ট্যাংক (Tank)",
+            "VEHICLE_SUBMARINE" to "সাবমেরিন (Submarine)",
+            "VEHICLE_SATELLITE" to "স্যাটেলাইট (Satellite)",
             "MISSILE_IMPACT" to "ভূখণ্ডে গর্ত ও আগুন (Impact)",
             "EMERGE_FROM_MAP" to "ম্যাপ থেকে উঠে হাঁটবে",
             "DUAL_PREPARATION_CAM" to "দুজনের প্রস্তুতি একসাথে দেখাও",

@@ -24,6 +24,7 @@ import com.example.model.MarkerStyle
 import com.example.model.RangeRingOverlay
 import com.example.model.RouteStyle
 import com.example.model.SceneType
+import com.example.model.StatCounterOverlay
 import com.example.model.TimelineCommandAction
 import com.example.model.TrailDirection
 import com.example.model.TrailLineStyle
@@ -155,7 +156,14 @@ object InAppDecisionEngine {
         "দেশকে", "দেশগুলো", "দেশগুলি", "দেশের", "তিনটা", "তিনটি", "চারটা", "চারটি", "দুইটা",
         "মার্ক", "মাখ", "কালার", "ভিন্ন", "বিভিন্ন", "একেক", "আলাদা", "একসাথে", "ফোরকে", "4k",
         "সাড়ে", "সাড়ে", "আড়াই", "আড়াই", "দেড়", "দেড়", "আধা", "অর্ধেক", "ধরে", "পর্যন্ত", "হয়ে", "হয়ে", "যাক", "যাও", "পার", "পারে",
-        "angle", "tilt", "bearing", "overhead", "top-down", "degree", "degrees", "right", "left", "behind", "reverse", "diagonal", "multicolor", "different"
+        "ইসমতলে", "ইসমুথলি", "স্মুথলি", "স্মুদলি", "স্মুথ", "স্মুদ", "সাবলীল", "মাখনের", "মতো", "মত", "খুব",
+        "সিনেমা", "সিনেমার", "সিনেমাটিক", "সিনেম্যাটিক", "মুভি", "মুভির", "ফ্রেম", "লেটারবক্স", "ডকুমেন্টারি", "হলিউড", "স্টাইল",
+        "গোয়েন্দা", "গোয়েন্দা", "স্পাই", "নজরদারি", "উপগ্রহ", "কৃত্রিম", "মহাকাশ",
+        "সাবমেরিন", "ডুবোজাহাজ", "ডুবো", "পানির", "নিচ", "নিচে", "সমুদ্রের", "ট্যাঙ্ক", "ট্যাংকের", "আর্মার্ড", "আর্মার", "সাঁজোয়া", "সাঁজোয়া", "যুদ্ধযান",
+        "কাউন্টার", "মিটার", "গণনা", "লাইভ", "ডাটা", "ডেটা", "বাড়তে", "বাড়তে", "থাকুক", "গুনতে",
+        "ফ্লো", "অ্যারো", "এ্যারো", "ভক্স", "চওড়া", "চওড়া", "করিডোর",
+        "ভাসিয়ে", "ভাসিয়ে", "ভেসে", "উঠবে", "উঠ", "তুলে", "ভাসমান", "ভাস", "পপ", "আউট", "জয়", "জয়", "অথবা",
+        "angle", "tilt", "bearing", "overhead", "top-down", "degree", "degrees", "right", "left", "behind", "reverse", "diagonal", "multicolor", "different", "smoothly", "smooth"
     )
 
     private val countryCapitalNames = mapOf(
@@ -327,7 +335,7 @@ object InAppDecisionEngine {
 
             val lastIdx = currentProject.scenes.lastIndex
             val last = currentProject.scenes[lastIdx]
-            val wantsBorderUpdate = !modNegatedBorder && (modDraw || (modColor != null && modOverlays.calloutPair == null && modOverlays.rangeKm == null))
+            val wantsBorderUpdate = !modNegatedBorder && (modDraw || modOverlays.popOut3D || (modColor != null && modOverlays.calloutPair == null && modOverlays.rangeKm == null && modOverlays.statCounter == null))
             val ringZoom = modOverlays.rangeKm?.let { computeRangeRingZoom(last.lat, it) }
             val trimmedExtra = if (modLimit != null && last.extraHighlightCountries.size > modLimit) {
                 last.extraHighlightCountries.take(modLimit)
@@ -746,7 +754,7 @@ object InAppDecisionEngine {
                         ) {
                             val idxToPatch = builtScenes.lastIndex
                             val targetScene = builtScenes[idxToPatch]
-                            val canHighlight = !hasNegatedBorder(cLower) && (isDrawBorderClause(cLower, learnedRules) || clauseDim) &&
+                            val canHighlight = !hasNegatedBorder(cLower) && (isDrawBorderClause(cLower, learnedRules) || clauseDim || overlays.popOut3D) &&
                                 WorldAtlasData.findCountryHighlight(targetScene.placeName) != null
                             val hasExplicitHighlightStyle = BrainLexicon.highlightGlowStems.any { cLower.contains(it) } ||
                                 BrainLexicon.highlightPulseStems.any { cLower.contains(it) } ||
@@ -792,7 +800,7 @@ object InAppDecisionEngine {
                                 else -> lastValid.zoom
                             }
                             val focusDur = (clauseDuration ?: 4_500L).coerceIn(1_000L, 3_600_000L)
-                            val wantsBorder = !hasNegatedBorder(cLower) && (isDrawBorderClause(cLower, learnedRules) || clauseDim) &&
+                            val wantsBorder = !hasNegatedBorder(cLower) && (isDrawBorderClause(cLower, learnedRules) || clauseDim || overlays.popOut3D) &&
                                 WorldAtlasData.findCountryHighlight(lastValid.placeName) != null &&
                                 clauseFocusMode != CameraFocusMode.ZOOM_OUT_RESET
                             val nextTilt = when {
@@ -909,7 +917,7 @@ object InAppDecisionEngine {
                     val isExplicitRouteLine = isRouteLineClause(cLower, learnedRules)
                     val isNegatedCountryBorder = hasNegatedBorder(cLower)
                     val isDrawCountry = isDrawBorderClause(cLower, learnedRules)
-                    val wantsCountryBorder = !isNegatedCountryBorder && (isDrawCountry || clauseColor != null)
+                    val wantsCountryBorder = !isNegatedCountryBorder && (isDrawCountry || overlays.popOut3D || clauseColor != null)
                     val isOrbit = clauseOrbit
                     val marchVeh = inferExplicitVehicle(cLower, learnedRules)
                         ?: allPriorScenes.lastOrNull { it.vehicleType == VehicleType.ARMY || it.vehicleType == VehicleType.PEOPLE }?.vehicleType
@@ -1200,7 +1208,7 @@ object InAppDecisionEngine {
             val singleSlow = isSlowDrawClause(lower, learnedRules)
             val singleNegatedBorder = hasNegatedBorder(lower)
             val singleDraw = isDrawBorderClause(lower, learnedRules)
-            val singleWantsBorder = !singleNegatedBorder && (singleDraw || (singleColor != null && singleOverlays.calloutPair == null && singleOverlays.rangeKm == null))
+            val singleWantsBorder = !singleNegatedBorder && (singleDraw || singleOverlays.popOut3D || (singleColor != null && singleOverlays.calloutPair == null && singleOverlays.rangeKm == null && singleOverlays.statCounter == null))
             val singleMissile = isMissileClause(lower, learnedRules)
             val singleEmergeMarch = !singleMissile && isEmergeMarchClause(lower, learnedRules)
             val singleFocusMode = BrainLexicon.inferCameraFocusMode(lower)
@@ -1672,6 +1680,12 @@ object InAppDecisionEngine {
             BrainLexicon.hasCameraAngleCommand(lower) ||
             BrainLexicon.isDimSurroundingsRequested(lower) ||
             BrainLexicon.isMarkCountryClause(lower) ||
+            BrainLexicon.isCountryPopOut3DRequested(lower) ||
+            BrainLexicon.isCinematicFrameRequested(lower) ||
+            BrainLexicon.isKenBurnsDriftRequested(lower) ||
+            BrainLexicon.trailFlowArrowStems.any { lower.contains(it) } ||
+            BrainLexicon.extractStatCounter(lower, lower) != null ||
+            BrainLexicon.inferVehicleOrNull(lower) != null ||
             BrainLexicon.extractYearRange(lower) != null ||
             BrainLexicon.extractRangeRadiusKm(lower) != null ||
             BrainLexicon.calloutAlertStems.any { lower.contains(it) } ||
@@ -1943,10 +1957,12 @@ object InAppDecisionEngine {
     ): Boolean {
         if (isDualPreparationClause(lower, rules)) return false
         val hasCompIntent = BrainLexicon.hasComparisonIntent(lower)
+        if (BrainLexicon.extractStatCounter(lower, lower) != null && !hasCompIntent) return false
         val hasQueryIntent = BrainLexicon.hasStatsQueryIntent(lower)
         val activeCombatOrTravel = listOf(
             "হাঁট", "উঠে", "উঠবে", "উঠছে", "টুক টুক", "দলবল",
             "যাব", "যাবে", "যাচ্ছি", "যাচ্ছে", "পড়বে", "পড়ে", "পড়লো",
+            "পাঠা", "ফ্লো অ্যারো", "তীর পথ", "flow arrow",
             "গর্ত", "আগুন", "জ্বলবে", "জ্বলে", "বিস্ফোরণ",
             "মেরে", "মার", "হামলা", "আক্রমণ", "ছোঁড়", "ছোড়", "নিক্ষেপ",
             "বৃষ্টি", "ঝাঁক", "ঝাক", "একঝাঁক", "আকাশপথে", "আকাশ পথ",
@@ -1959,8 +1975,8 @@ object InAppDecisionEngine {
         val metrics = BrainLexicon.extractOrderedStatMetrics(lower)
         if (metrics.isEmpty()) return false
 
-        // Single-metric guard so missile strikes ("ইন্ডিয়ায় বাংলাদেশ থেকে ৫টা মিসাইল")
-        // or troop marches ("ভারত থেকে সেনাবাহিনী") don't falsely trigger stats cards
+        // Single-metric guard so missile strikes ("ইন্ডিয়ায় বাংলাদেশ থেকে ৫টা মিসাইল"),
+        // tank convoys ("ঢাকা থেকে চট্টগ্রাম ট্যাংক"), or troop marches don't falsely trigger stats cards
         if (metrics.size == 1 && !hasQueryIntent) {
             val only = metrics.first()
             if (only == StatMetric.MISSILES &&
@@ -1969,7 +1985,7 @@ object InAppDecisionEngine {
             ) {
                 return false
             }
-            if ((only == StatMetric.TROOPS || only == StatMetric.POPULATION) &&
+            if ((only == StatMetric.TROOPS || only == StatMetric.POPULATION || only == StatMetric.WEAPONS) &&
                 (lower.contains("থেকে") || lower.contains("from ") || lower.contains("দিকে") || lower.contains("towards"))
             ) {
                 return false
@@ -2078,10 +2094,15 @@ object InAppDecisionEngine {
         val calloutPair: Pair<String, Boolean>? = null,
         val rangeKm: Double? = null,
         val hookTitle: String? = null,
-        val lowerThird: String? = null
+        val lowerThird: String? = null,
+        val popOut3D: Boolean = false,
+        val kenBurnsDrift: Boolean = false,
+        val cinematicFrame: Boolean = false,
+        val statCounter: StatCounterOverlay? = null
     ) {
         fun hasAny(): Boolean =
-            yearRange != null || calloutPair != null || rangeKm != null || hookTitle != null || lowerThird != null
+            yearRange != null || calloutPair != null || rangeKm != null || hookTitle != null ||
+                lowerThird != null || popOut3D || kenBurnsDrift || cinematicFrame || statCounter != null
     }
 
     private fun parseClauseOverlays(rawClause: String, lower: String): ClauseOverlays {
@@ -2089,7 +2110,8 @@ object InAppDecisionEngine {
         val rangeKm = BrainLexicon.extractRangeRadiusKm(lower)
         val hookTitle = BrainLexicon.extractHookTitle(rawClause)
         val lowerThird = BrainLexicon.extractLowerThirdText(rawClause)
-        val calloutPair = if (hookTitle == null && lowerThird == null) {
+        val statCounter = BrainLexicon.extractStatCounter(rawClause, lower)
+        val calloutPair = if (hookTitle == null && lowerThird == null && statCounter == null) {
             BrainLexicon.extractCalloutTextAndAlert(rawClause, lower)
         } else {
             // If hook/lowerThird also exists alongside a callout line, still allow explicit alert/callout extraction
@@ -2102,7 +2124,11 @@ object InAppDecisionEngine {
             calloutPair = calloutPair,
             rangeKm = rangeKm,
             hookTitle = hookTitle,
-            lowerThird = lowerThird
+            lowerThird = lowerThird,
+            popOut3D = BrainLexicon.isCountryPopOut3DRequested(lower),
+            kenBurnsDrift = BrainLexicon.isKenBurnsDriftRequested(lower),
+            cinematicFrame = BrainLexicon.isCinematicFrameRequested(lower),
+            statCounter = statCounter
         )
     }
 
@@ -2114,12 +2140,14 @@ object InAppDecisionEngine {
         val lower = clause.lowercase()
         val hasHook = BrainLexicon.extractHookTitle(clause) != null
         val hasLowerThird = BrainLexicon.extractLowerThirdText(clause) != null
-        if (!hasHook && !hasLowerThird) {
+        val hasStatCounter = BrainLexicon.extractStatCounter(clause, lower) != null
+        if (!hasHook && !hasLowerThird && !hasStatCounter) {
             return extractOrderedPlaces(clause, corrections, extraPlaces)
         }
         val stripped = clause
             .replace(Regex("""(?i)(?:শিরোনাম|ইন্ট্রো|হুক|হেডলাইন|টাইটেল|hook|intro|headline|title)\s*(?:দাও|দেখাও|লেখো|লিখো|বানাও)?\s*[:ঃ\-]\s*.+$"""), "")
             .replace(Regex("""(?i)(?:নিচে\s*)?(?:সাবটাইটেল|ক্যাপশন|নিউজ\s*বার|নিউজ\s*ব্যানার|লোয়ার\s*থার্ড|লোয়ার\s*থার্ড|ব্রেকিং|ব্যানার|subtitle|caption|lower\s*third|breaking|ticker)\s*(?:দাও|দেখাও|লেখো|লিখো|করো)?\s*[:ঃ\-]\s*.+$"""), "")
+            .replace(Regex("""(?i)(?:লাইভ\s*)?(?:কাউন্টার|মিটার|গণনা|live\s*counter|stat\s*counter|counter|kpi)\s*(?:দাও|দেখাও|করো|লেখো|লিখো|বানাও)?\s*[:ঃ\-]?.+$"""), "")
             .replace(Regex("""[“"][^”"]{4,64}[”"]"""), "")
             .trim()
         if (stripped.isBlank()) return emptyList()
@@ -2348,13 +2376,20 @@ object InAppDecisionEngine {
         } else {
             scene.rangeRing
         }
+        val resolvedCounter = overlays.statCounter?.copy(
+            colorHex = overlayColor ?: defaultAccent
+        ) ?: scene.statCounter
         return scene.copy(
             startYear = overlays.yearRange?.first ?: scene.startYear,
             endYear = if (overlays.yearRange != null) overlays.yearRange.second else scene.endYear,
             calloutOverlay = newCallout,
             rangeRing = newRing,
             hookTitleText = overlays.hookTitle ?: scene.hookTitleText,
-            lowerThirdText = overlays.lowerThird ?: scene.lowerThirdText
+            lowerThirdText = overlays.lowerThird ?: scene.lowerThirdText,
+            countryPopOut3D = scene.countryPopOut3D || overlays.popOut3D,
+            kenBurnsDrift = scene.kenBurnsDrift || overlays.kenBurnsDrift,
+            cinematicFrame = scene.cinematicFrame || overlays.cinematicFrame,
+            statCounter = resolvedCounter
         )
     }
 
@@ -2909,7 +2944,7 @@ object InAppDecisionEngine {
                 Triple(TransitionStyle.ORBIT_SWEEP, "Orbital Sweep", beatSync)
             listOf("fast", "snap", "beat", "quick", "দ্রুত", "বিট", "রিলস").any { lower.contains(it) } ->
                 Triple(TransitionStyle.BEAT_SNAP, "Beat-Snapped Dynamic", true)
-            listOf("slow", "smooth", "glide", "calm", "স্লো", "শান্ত").any { lower.contains(it) } ->
+            listOf("slow", "smooth", "smoothly", "glide", "calm", "স্লো", "শান্ত", "স্মুথ", "স্মুথলি", "ইসমতলে", "ইসমুথলি", "সাবলীল", "ধীরে ধীরে").any { lower.contains(it) } ->
                 Triple(TransitionStyle.SMOOTH_GLIDE, "Smooth Glide", beatSync)
             else ->
                 Triple(TransitionStyle.CINEMATIC_ARC, "Cinematic Fly-Over", true)
@@ -2944,6 +2979,9 @@ object InAppDecisionEngine {
                 "VEHICLE_ARMY" -> VehicleType.ARMY
                 "VEHICLE_PEOPLE" -> VehicleType.PEOPLE
                 "VEHICLE_MISSILE" -> VehicleType.MISSILE
+                "VEHICLE_TANK" -> VehicleType.TANK
+                "VEHICLE_SUBMARINE" -> VehicleType.SUBMARINE
+                "VEHICLE_SATELLITE" -> VehicleType.SATELLITE
                 else -> null
             }
         }
