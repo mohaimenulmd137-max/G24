@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -33,6 +34,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -68,6 +71,9 @@ fun AudioSyncPanel(
     onSnapKeyframesToBeats: () -> Unit,
     onMatchDurationToAudio: () -> Unit,
     onRemoveAudio: () -> Unit,
+    onToggleMasterSfx: () -> Unit = {},
+    onSetMasterSfxVolume: (Float) -> Unit = {},
+    onSetMusicVolume: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val track = project.audioTrack
@@ -300,6 +306,76 @@ fun AudioSyncPanel(
                         Text("Match Video Duration (${track.durationMs / 1000}s)")
                     }
                 }
+            }
+        }
+
+        // Offline Sound VFX & Volume Mixer Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = StudioSurface),
+            border = BorderStroke(1.dp, StrokeSubtle),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Auto Map Sound Effects",
+                            tint = RouteAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text("Auto Map Sound VFX (সাউন্ড ইফেক্ট)", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "মিসাইল, বর্ডার, বিমান, ট্যাংক ও সাবমেরিনের অটো সাউন্ড",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = project.sfxEnabled,
+                        onCheckedChange = { onToggleMasterSfx() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = StudioObsidian,
+                            checkedTrackColor = RouteAmber
+                        ),
+                        modifier = Modifier.testTag("master_sfx_switch")
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("SFX Volume (ইফেক্ট ভলিউম)", style = MaterialTheme.typography.bodyMedium)
+                    Text("${(project.sfxVolume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = RouteAmber)
+                }
+                Slider(
+                    value = project.sfxVolume.coerceIn(0f, 1.5f),
+                    onValueChange = onSetMasterSfxVolume,
+                    enabled = project.sfxEnabled,
+                    valueRange = 0f..1.5f,
+                    colors = SliderDefaults.colors(thumbColor = RouteAmber, activeTrackColor = RouteAmber),
+                    modifier = Modifier.testTag("master_sfx_volume_slider")
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Background Music Volume (মিউজিক ভলিউম)", style = MaterialTheme.typography.bodyMedium)
+                    Text("${(project.musicVolume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+                }
+                Slider(
+                    value = project.musicVolume.coerceIn(0f, 1.5f),
+                    onValueChange = onSetMusicVolume,
+                    valueRange = 0f..1.5f,
+                    colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan),
+                    modifier = Modifier.testTag("music_volume_slider")
+                )
             }
         }
 

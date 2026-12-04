@@ -16,6 +16,7 @@ import com.example.engine.InAppDecisionEngine
 import com.example.engine.LocationTracker
 import com.example.engine.MapCanvasRenderer
 import com.example.engine.RealMapTileEngine
+import com.example.engine.SoundEffectsEngine
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.DecisionReport
@@ -65,7 +66,10 @@ enum class DragLabelTarget(val label: String) {
     PLACE_LABEL("Place Label"),
     CALLOUT("Callout Badge"),
     HOOK_TITLE("Hook Title"),
-    LOWER_THIRD("Lower-Third")
+    LOWER_THIRD("Lower-Third"),
+    STAT_COUNTER("Counter"),
+    YEAR_TICKER("Year Ticker"),
+    BLOC_BADGE("Bloc Badge")
 }
 
 enum class PlacePickerPurpose {
@@ -85,6 +89,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     val adaptiveMemory: StateFlow<AdaptivePreferenceEngine.AdaptiveMemorySnapshot> = adaptiveEngine.snapshot
     val tileEngine = RealMapTileEngine(application)
     val audioEngine = AudioSyncEngine(application)
+    val soundEffectsEngine = SoundEffectsEngine()
     val locationTracker = LocationTracker(application)
     val renderer = MapCanvasRenderer(tileEngine)
 
@@ -158,7 +163,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 val latest = saved.first()
                 _project.value = latest
                 _selectedSceneId.value = latest.scenes.firstOrNull()?.id
-                audioEngine.prepareAudio(latest.audioTrack)
+                audioEngine.prepareAudio(latest.audioTrack, latest.musicVolume)
+                soundEffectsEngine.updateProject(latest)
             } else {
                 val defaultBeat = audioEngine.loadBuiltInTrack(audioEngine.builtInPresets.first())
                 val bd = WorldPlaces.allPlaces.first { it.nameEn == "Bangladesh" }
@@ -213,7 +219,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 _project.value = starter
                 _selectedSceneId.value = starterScenes.first().id
-                audioEngine.prepareAudio(defaultBeat)
+                audioEngine.prepareAudio(defaultBeat, starter.musicVolume)
+                soundEffectsEngine.updateProject(starter)
                 persistCurrentProject()
             }
         }
@@ -270,7 +277,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
             _project.value = restored
             _selectedSceneId.value = restored.scenes.firstOrNull()?.id
             _currentTimeMs.value = 0L
-            audioEngine.prepareAudio(restored.audioTrack)
+            audioEngine.prepareAudio(restored.audioTrack, restored.musicVolume)
+            soundEffectsEngine.updateProject(restored)
             persistCurrentProject()
             _statusToast.value = "আগের ধাপে ফিরে যাওয়া হয়েছে (Undo)"
         } else if (_project.value.scenes.size > 1) {
@@ -278,6 +286,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
             _project.value = _project.value.copy(scenes = popped, lastModifiedMs = System.currentTimeMillis())
             _selectedSceneId.value = popped.lastOrNull()?.id
             _currentTimeMs.value = 0L
+            soundEffectsEngine.updateProject(_project.value)
             persistCurrentProject()
             _statusToast.value = "সর্বশেষ দৃশ্য বাতিল করা হয়েছে"
         } else {
@@ -298,8 +307,41 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         )
         _selectedSceneId.value = null
         _currentTimeMs.value = 0L
+        soundEffectsEngine.updateProject(_project.value)
         persistCurrentProject()
         _statusToast.value = "ম্যাপ পরিষ্কার করা হয়েছে"
+    }
+
+    fun resetCleanNewProject() {
+        pausePlayback()
+        _manualCamera.value = null
+        _previewInteractionMode.value = PreviewInteractionMode.CAMERA
+        ExportForegroundService.dismissState()
+        val prev = _project.value
+        if (prev.scenes.isNotEmpty()) {
+            pushUndoSnapshot(prev)
+        }
+        _promptText.value = ""
+        _decisionReport.value = null
+        _currentTimeMs.value = 0L
+        _selectedSceneId.value = null
+        val fresh = VideoProject(
+            title = "New GeoMotion Video",
+            mapStyle = prev.mapStyle,
+            aspectRatio = prev.aspectRatio,
+            routeStyle = prev.routeStyle,
+            useRealMapTiles = true,
+            scenes = emptyList(),
+            audioTrack = prev.audioTrack,
+            sfxEnabled = prev.sfxEnabled,
+            sfxVolume = prev.sfxVolume,
+            musicVolume = prev.musicVolume
+        )
+        _project.value = fresh
+        soundEffectsEngine.updateProject(fresh)
+        audioEngine.prepareAudio(fresh.audioTrack, fresh.musicVolume)
+        persistCurrentProject()
+        _statusToast.value = "নতুন পরিষ্কার প্রজেক্ট তৈরি হয়েছে"
     }
 
     fun generateFromPrompt(input: String = _promptText.value) {
@@ -353,7 +395,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 _currentTimeMs.value = if (targetSceneIdx > 0 && targetSceneIdx < result.project.scenes.size) {
                     result.project.sceneStartTimeMs(targetSceneIdx)
                 } else 0L
-                audioEngine.prepareAudio(result.project.audioTrack)
+                audioEngine.prepareAudio(result.project.audioTrack, result.project.musicVolume)
+                soundEffectsEngine.updateProject(result.project)
                 persistCurrentProject()
                 if (result.project.scenes.isNotEmpty()) {
                     startPlayback()
@@ -370,8 +413,9 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         if (_project.value.scenes.isEmpty()) return
         _manualCamera.value = null
         _isPlaying.value = true
-        audioEngine.prepareAudio(_project.value.audioTrack)
+        audioEngine.prepareAudio(_project.value.audioTrack, _project.value.musicVolume)
         audioEngine.playFrom(_currentTimeMs.value)
+        soundEffectsEngine.start(_project.value, _currentTimeMs.value)
 
         playbackJob?.cancel()
         playbackJob = viewModelScope.launch {
@@ -386,6 +430,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 if (next >= dur) {
                     _currentTimeMs.value = 0L
                     audioEngine.seekTo(0L)
+                    soundEffectsEngine.seekTo(0L)
                 } else {
                     _currentTimeMs.value = next
                 }
@@ -397,6 +442,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         _isPlaying.value = false
         playbackJob?.cancel()
         audioEngine.pause()
+        soundEffectsEngine.pause()
     }
 
     fun seekTo(timeMs: Long) {
@@ -404,6 +450,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         val clamped = timeMs.coerceIn(0L, _project.value.totalDurationMs)
         _currentTimeMs.value = clamped
         audioEngine.seekTo(clamped)
+        soundEffectsEngine.seekTo(clamped)
     }
 
     fun panAndZoomCamera(dxPx: Float, dyPx: Float, zoomFactor: Float, viewportWidth: Float, viewportHeight: Float) {
@@ -584,6 +631,18 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 lowerThirdOffsetX = (scene.lowerThirdOffsetX + ndx).coerceIn(-0.6f, 0.6f),
                 lowerThirdOffsetY = (scene.lowerThirdOffsetY + ndy).coerceIn(-0.75f, 0.35f)
             )
+            DragLabelTarget.STAT_COUNTER -> scene.copy(
+                counterOffsetX = (scene.counterOffsetX + ndx).coerceIn(-0.75f, 0.65f),
+                counterOffsetY = (scene.counterOffsetY + ndy).coerceIn(-0.45f, 0.65f)
+            )
+            DragLabelTarget.YEAR_TICKER -> scene.copy(
+                yearTickerOffsetX = (scene.yearTickerOffsetX + ndx).coerceIn(-0.65f, 0.75f),
+                yearTickerOffsetY = (scene.yearTickerOffsetY + ndy).coerceIn(-0.45f, 0.75f)
+            )
+            DragLabelTarget.BLOC_BADGE -> scene.copy(
+                blocOffsetX = (scene.blocOffsetX + ndx).coerceIn(-0.65f, 0.75f),
+                blocOffsetY = (scene.blocOffsetY + ndy).coerceIn(-0.45f, 0.75f)
+            )
         }
         val list = scenes.map { if (it.id == updated.id) updated else it }
         _project.value = _project.value.copy(scenes = list)
@@ -670,14 +729,21 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 labelScale = src.labelScale,
                 labelColorHex = src.labelColorHex,
                 showPlaceLabel = src.showPlaceLabel,
+                showLabelBoxBg = src.showLabelBoxBg,
+                showPlaceSubtitle = src.showPlaceSubtitle,
+                showLocationPin = src.showLocationPin,
                 trailLineStyle = src.trailLineStyle,
                 actionSpeed = src.actionSpeed,
                 countryPopOut3D = src.countryPopOut3D,
                 kenBurnsDrift = src.kenBurnsDrift,
-                cinematicFrame = src.cinematicFrame
+                cinematicFrame = src.cinematicFrame,
+                sfxEnabled = src.sfxEnabled,
+                sfxVolume = src.sfxVolume,
+                sfxStyleOverride = src.sfxStyleOverride
             )
         }
         _project.value = current.copy(scenes = updated, lastModifiedMs = System.currentTimeMillis())
+        soundEffectsEngine.updateProject(_project.value)
         persistCurrentProject()
         _statusToast.value = "সব ক্লিপে একই স্টাইল ও ক্যামেরা সেটিংস প্রয়োগ করা হয়েছে!"
     }
@@ -949,6 +1015,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
         val list = current.scenes.map { if (it.id == clean.id) clean else it }
         _project.value = current.copy(scenes = list, lastModifiedMs = System.currentTimeMillis())
+        soundEffectsEngine.updateProject(_project.value)
         persistCurrentProject()
     }
 
@@ -997,6 +1064,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         }
         _project.value = current.copy(scenes = scaled, lastModifiedMs = System.currentTimeMillis())
         if (_currentTimeMs.value > _project.value.totalDurationMs) _currentTimeMs.value = 0L
+        soundEffectsEngine.updateProject(_project.value)
         persistCurrentProject()
     }
 
@@ -1042,6 +1110,35 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleBeatPulse() {
         _project.value = _project.value.copy(showBeatPulse = !_project.value.showBeatPulse)
+        persistCurrentProject()
+    }
+
+    fun toggleMasterSfx() {
+        _project.value = _project.value.copy(
+            sfxEnabled = !_project.value.sfxEnabled,
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        soundEffectsEngine.updateProject(_project.value)
+        persistCurrentProject()
+    }
+
+    fun setMasterSfxVolume(vol: Float) {
+        val safe = vol.coerceIn(0f, 1.5f)
+        _project.value = _project.value.copy(
+            sfxVolume = safe,
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        soundEffectsEngine.updateProject(_project.value)
+        persistCurrentProject()
+    }
+
+    fun setMusicVolume(vol: Float) {
+        val safe = vol.coerceIn(0f, 1.5f)
+        _project.value = _project.value.copy(
+            musicVolume = safe,
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        audioEngine.setVolume(safe)
         persistCurrentProject()
     }
 
@@ -1091,7 +1188,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                     scenes = synced,
                     lastModifiedMs = System.currentTimeMillis()
                 )
-                audioEngine.prepareAudio(track)
+                audioEngine.prepareAudio(track, _project.value.musicVolume)
+                soundEffectsEngine.updateProject(_project.value)
                 _currentTimeMs.value = 0L
                 persistCurrentProject()
                 _statusToast.value = "Audio synced: ${track.bpm} BPM • ${track.beatTimestampsMs.size} beats"
@@ -1118,7 +1216,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                     scenes = synced,
                     lastModifiedMs = System.currentTimeMillis()
                 )
-                audioEngine.prepareAudio(track)
+                audioEngine.prepareAudio(track, _project.value.musicVolume)
+                soundEffectsEngine.updateProject(_project.value)
                 persistCurrentProject()
                 _statusToast.value = "Loaded ${preset.title}"
             } finally {
@@ -1177,7 +1276,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         _project.value = project
         _selectedSceneId.value = project.scenes.firstOrNull()?.id
         _currentTimeMs.value = 0L
-        audioEngine.prepareAudio(project.audioTrack)
+        audioEngine.prepareAudio(project.audioTrack, project.musicVolume)
+        soundEffectsEngine.updateProject(project)
     }
 
     fun deleteSavedProject(id: String) {
@@ -1221,11 +1321,14 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         _project.value = fresh
         _selectedSceneId.value = scenes.firstOrNull()?.id
         _currentTimeMs.value = 0L
+        audioEngine.prepareAudio(fresh.audioTrack, fresh.musicVolume)
+        soundEffectsEngine.updateProject(fresh)
         persistCurrentProject()
         startPlayback()
     }
 
     private fun persistCurrentProject() {
+        soundEffectsEngine.updateProject(_project.value)
         storage.saveProject(_project.value)
         _savedProjects.value = storage.loadProjects()
     }
@@ -1233,6 +1336,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         super.onCleared()
         audioEngine.stopAndRelease()
+        soundEffectsEngine.stopAndRelease()
         locationTracker.stopTracking()
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.GraphicEq
@@ -272,6 +273,7 @@ fun GeoMotionStudioScreen(
                     viewModel.setAspectRatio(next)
                 },
                 onOpenProjects = { showProjectsSheet = true },
+                onCleanReset = { viewModel.resetCleanNewProject() },
                 onExportClick = { showExportOptions = true }
             )
         },
@@ -536,6 +538,7 @@ private fun StudioTopBar(
     aspectRatio: AspectRatioPreset,
     onCycleAspectRatio: () -> Unit,
     onOpenProjects: () -> Unit,
+    onCleanReset: () -> Unit,
     onExportClick: () -> Unit
 ) {
     Surface(
@@ -546,7 +549,7 @@ private fun StudioTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -577,8 +580,19 @@ private fun StudioTopBar(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                IconButton(
+                    onClick = onCleanReset,
+                    modifier = Modifier.size(48.dp).testTag("clean_reset_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CleaningServices,
+                        contentDescription = "New clean project reset",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Surface(
                     color = StudioSurfaceElevated,
                     border = BorderStroke(1.dp, StrokeSubtle),
@@ -589,7 +603,7 @@ private fun StudioTopBar(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.AspectRatio,
@@ -670,7 +684,8 @@ private fun ActiveTabContent(
             onOpenTeachDialog = onOpenTeachDialog,
             onExportBrain = onExportBrain,
             onImportBrain = onImportBrain,
-            onClearMemory = { viewModel.clearLearnedMemory() }
+            onClearMemory = { viewModel.clearLearnedMemory() },
+            onCleanResetProject = { viewModel.resetCleanNewProject() }
         )
         StudioTab.AUDIO_SYNC -> AudioSyncPanel(
             project = project,
@@ -682,7 +697,10 @@ private fun ActiveTabContent(
             onToggleBeatSync = { viewModel.toggleBeatSync() },
             onSnapKeyframesToBeats = { viewModel.snapAllScenesToBeatsNow() },
             onMatchDurationToAudio = { viewModel.matchDurationToAudio() },
-            onRemoveAudio = { viewModel.removeAudio() }
+            onRemoveAudio = { viewModel.removeAudio() },
+            onToggleMasterSfx = { viewModel.toggleMasterSfx() },
+            onSetMasterSfxVolume = { viewModel.setMasterSfxVolume(it) },
+            onSetMusicVolume = { viewModel.setMusicVolume(it) }
         )
         StudioTab.TIMELINE -> TimelineEditorPanel(
             project = project,

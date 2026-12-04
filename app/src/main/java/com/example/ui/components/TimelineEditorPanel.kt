@@ -283,10 +283,12 @@ fun TimelineEditorPanel(
                     // 5-Tab Full Manual Inspector (Route & Road | Time & Cam | Borders | Text & Pos | Compare)
                     SceneInspectorTabs(
                         scene = selectedScene,
+                        showCoordinatesHud = project.showCoordinatesHud,
                         previewInteractionMode = previewInteractionMode,
                         dragLabelTarget = dragLabelTarget,
                         isSnappingRoad = isSnappingRoad,
                         onUpdateScene = onUpdateScene,
+                        onToggleHud = onToggleHud,
                         onSetSceneMinSec = onSetSceneMinSec,
                         onSetInteractionMode = onSetInteractionMode,
                         onSetDragTarget = onSetDragTarget,

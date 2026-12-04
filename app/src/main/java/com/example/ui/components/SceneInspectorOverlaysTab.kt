@@ -18,12 +18,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +58,7 @@ import com.example.model.MapCalloutOverlay
 import com.example.model.MarkerStyle
 import com.example.model.RangeRingOverlay
 import com.example.model.SceneType
+import com.example.model.SfxStyle
 import com.example.model.StatCounterOverlay
 import com.example.ui.theme.BeatCoral
 import com.example.ui.theme.RouteAmber
@@ -69,13 +73,134 @@ import com.example.viewmodel.PreviewInteractionMode
 @Composable
 internal fun SceneTextAndPositionTab(
     scene: AnimationScene,
+    showCoordinatesHud: Boolean,
     previewInteractionMode: PreviewInteractionMode,
     dragLabelTarget: DragLabelTarget,
     onUpdateScene: (AnimationScene) -> Unit,
+    onToggleHud: () -> Unit,
     onSetInteractionMode: (PreviewInteractionMode) -> Unit,
     onSetDragTarget: (DragLabelTarget) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Quick 1-Tap Delete / Hide Bar for Label Text, Black Card Box, Pin, and Bottom HUD
+        Surface(
+            color = StudioObsidian,
+            border = BorderStroke(1.dp, StrokeSubtle),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.DeleteOutline, "Delete or hide screen labels", tint = BeatCoral, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Hide / Delete Box, Pin & Bars (এক ক্লিকে ডিলিট/লুকান)", style = MaterialTheme.typography.labelMedium, color = BeatCoral)
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = scene.showPlaceLabel,
+                        onClick = { onUpdateScene(scene.copy(showPlaceLabel = !scene.showPlaceLabel)) },
+                        label = { Text("Place Text (${if (scene.showPlaceLabel) "ON" else "OFF"})", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("toggle_place_label_chip")
+                    )
+                    FilterChip(
+                        selected = scene.showLabelBoxBg,
+                        onClick = { onUpdateScene(scene.copy(showLabelBoxBg = !scene.showLabelBoxBg)) },
+                        label = { Text("Black Box (${if (scene.showLabelBoxBg) "ON" else "OFF"})", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("toggle_label_box_chip")
+                    )
+                    FilterChip(
+                        selected = scene.showPlaceSubtitle,
+                        onClick = { onUpdateScene(scene.copy(showPlaceSubtitle = !scene.showPlaceSubtitle)) },
+                        label = { Text("Subtitle (${if (scene.showPlaceSubtitle) "ON" else "OFF"})", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("toggle_subtitle_chip")
+                    )
+                    FilterChip(
+                        selected = scene.showLocationPin,
+                        onClick = { onUpdateScene(scene.copy(showLocationPin = !scene.showLocationPin)) },
+                        label = { Text("Pin (${if (scene.showLocationPin) "ON" else "OFF"})", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("toggle_pin_chip")
+                    )
+                    FilterChip(
+                        selected = showCoordinatesHud,
+                        onClick = onToggleHud,
+                        label = { Text("Bottom HUD (${if (showCoordinatesHud) "ON" else "OFF"})", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("toggle_bottom_hud_chip")
+                    )
+                }
+
+                val hasExtraOverlays = scene.hookTitleText != null ||
+                    scene.lowerThirdText != null ||
+                    scene.calloutOverlay != null ||
+                    scene.startYear != null ||
+                    scene.endYear != null ||
+                    scene.blocBadgeTitle != null ||
+                    scene.statCounter != null
+
+                if (hasExtraOverlays) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (scene.hookTitleText != null) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { onUpdateScene(scene.copy(hookTitleText = null)) },
+                                trailingIcon = { Icon(Icons.Default.Close, "Delete Hook", modifier = Modifier.size(14.dp)) },
+                                label = { Text("Hook Title", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        if (scene.lowerThirdText != null) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { onUpdateScene(scene.copy(lowerThirdText = null)) },
+                                trailingIcon = { Icon(Icons.Default.Close, "Delete Lower-Third", modifier = Modifier.size(14.dp)) },
+                                label = { Text("Lower-Third", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        if (scene.calloutOverlay != null) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { onUpdateScene(scene.copy(calloutOverlay = null)) },
+                                trailingIcon = { Icon(Icons.Default.Close, "Delete Callout", modifier = Modifier.size(14.dp)) },
+                                label = { Text("Arrow Callout", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        if (scene.startYear != null || scene.endYear != null) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { onUpdateScene(scene.copy(startYear = null, endYear = null)) },
+                                trailingIcon = { Icon(Icons.Default.Close, "Delete Year Ticker", modifier = Modifier.size(14.dp)) },
+                                label = { Text("Year Ticker", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        if (scene.blocBadgeTitle != null) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { onUpdateScene(scene.copy(blocBadgeTitle = null)) },
+                                trailingIcon = { Icon(Icons.Default.Close, "Delete Bloc Badge", modifier = Modifier.size(14.dp)) },
+                                label = { Text("Bloc Badge", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        if (scene.statCounter != null) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { onUpdateScene(scene.copy(statCounter = null)) },
+                                trailingIcon = { Icon(Icons.Default.Close, "Delete Counter", modifier = Modifier.size(14.dp)) },
+                                label = { Text("Stat Counter", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = scene.placeName,
             onValueChange = { onUpdateScene(scene.copy(placeName = it)) },
@@ -98,12 +223,6 @@ internal fun SceneTextAndPositionTab(
                 unfocusedBorderColor = StrokeSubtle
             ),
             modifier = Modifier.fillMaxWidth()
-        )
-
-        InspectorToggleRow(
-            label = "Show Place Label Box (ম্যাপ লেবেল দেখান)",
-            checked = scene.showPlaceLabel,
-            onToggle = { onUpdateScene(scene.copy(showPlaceLabel = !scene.showPlaceLabel)) }
         )
 
         // Direct Drag Mode on Preview + Offset Sliders
@@ -159,6 +278,9 @@ internal fun SceneTextAndPositionTab(
                     DragLabelTarget.CALLOUT -> (scene.calloutOverlay?.offsetX ?: 0f) to (scene.calloutOverlay?.offsetY ?: 0f)
                     DragLabelTarget.HOOK_TITLE -> scene.hookOffsetX to scene.hookOffsetY
                     DragLabelTarget.LOWER_THIRD -> scene.lowerThirdOffsetX to scene.lowerThirdOffsetY
+                    DragLabelTarget.STAT_COUNTER -> scene.counterOffsetX to scene.counterOffsetY
+                    DragLabelTarget.YEAR_TICKER -> scene.yearTickerOffsetX to scene.yearTickerOffsetY
+                    DragLabelTarget.BLOC_BADGE -> scene.blocOffsetX to scene.blocOffsetY
                 }
 
                 Row(
@@ -174,6 +296,9 @@ internal fun SceneTextAndPositionTab(
                                 DragLabelTarget.CALLOUT -> scene.copy(calloutOverlay = scene.calloutOverlay?.copy(offsetX = 0f, offsetY = 0f))
                                 DragLabelTarget.HOOK_TITLE -> scene.copy(hookOffsetX = 0f, hookOffsetY = 0f)
                                 DragLabelTarget.LOWER_THIRD -> scene.copy(lowerThirdOffsetX = 0f, lowerThirdOffsetY = 0f)
+                                DragLabelTarget.STAT_COUNTER -> scene.copy(counterOffsetX = 0f, counterOffsetY = 0f)
+                                DragLabelTarget.YEAR_TICKER -> scene.copy(yearTickerOffsetX = 0f, yearTickerOffsetY = 0f)
+                                DragLabelTarget.BLOC_BADGE -> scene.copy(blocOffsetX = 0f, blocOffsetY = 0f)
                             }
                             onUpdateScene(reset)
                         }
@@ -185,32 +310,38 @@ internal fun SceneTextAndPositionTab(
                 }
 
                 Slider(
-                    value = curX.coerceIn(-0.6f, 0.6f),
+                    value = curX.coerceIn(-0.75f, 0.75f),
                     onValueChange = { nx ->
                         val next = when (dragLabelTarget) {
                             DragLabelTarget.PLACE_LABEL -> scene.copy(labelOffsetX = nx)
                             DragLabelTarget.CALLOUT -> scene.copy(calloutOverlay = scene.calloutOverlay?.copy(offsetX = nx))
                             DragLabelTarget.HOOK_TITLE -> scene.copy(hookOffsetX = nx)
                             DragLabelTarget.LOWER_THIRD -> scene.copy(lowerThirdOffsetX = nx)
+                            DragLabelTarget.STAT_COUNTER -> scene.copy(counterOffsetX = nx)
+                            DragLabelTarget.YEAR_TICKER -> scene.copy(yearTickerOffsetX = nx)
+                            DragLabelTarget.BLOC_BADGE -> scene.copy(blocOffsetX = nx)
                         }
                         onUpdateScene(next)
                     },
-                    valueRange = -0.6f..0.6f,
+                    valueRange = -0.75f..0.75f,
                     colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan)
                 )
 
                 Slider(
-                    value = curY.coerceIn(-0.6f, 0.6f),
+                    value = curY.coerceIn(-0.75f, 0.75f),
                     onValueChange = { ny ->
                         val next = when (dragLabelTarget) {
                             DragLabelTarget.PLACE_LABEL -> scene.copy(labelOffsetY = ny)
                             DragLabelTarget.CALLOUT -> scene.copy(calloutOverlay = scene.calloutOverlay?.copy(offsetY = ny))
                             DragLabelTarget.HOOK_TITLE -> scene.copy(hookOffsetY = ny)
                             DragLabelTarget.LOWER_THIRD -> scene.copy(lowerThirdOffsetY = ny)
+                            DragLabelTarget.STAT_COUNTER -> scene.copy(counterOffsetY = ny)
+                            DragLabelTarget.YEAR_TICKER -> scene.copy(yearTickerOffsetY = ny)
+                            DragLabelTarget.BLOC_BADGE -> scene.copy(blocOffsetY = ny)
                         }
                         onUpdateScene(next)
                     },
-                    valueRange = -0.6f..0.6f,
+                    valueRange = -0.75f..0.75f,
                     colors = SliderDefaults.colors(thumbColor = RouteAmber, activeTrackColor = RouteAmber)
                 )
             }
@@ -519,15 +650,15 @@ internal fun SceneCompareAndTacticalTab(
         // Tactical Missile / Impact / Radar Controls
         Text("Tactical Impact & Radar Sweep", style = MaterialTheme.typography.titleSmall, color = RouteAmber)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Missile / Unit Wave Count", style = MaterialTheme.typography.bodyMedium)
+            Text("Missile / Unit Wave Count (মিসাইল সংখ্যা)", style = MaterialTheme.typography.bodyMedium)
             Text("${scene.missileCount}x", style = MaterialTheme.typography.labelMedium, color = BeatCoral)
         }
         Slider(
-            value = scene.missileCount.toFloat().coerceIn(1f, 8f),
-            onValueChange = { onUpdateScene(scene.copy(missileCount = it.toInt().coerceIn(1, 8))) },
-            valueRange = 1f..8f,
-            steps = 6,
-            colors = SliderDefaults.colors(thumbColor = BeatCoral, activeTrackColor = BeatCoral)
+            value = scene.missileCount.toFloat().coerceIn(1f, 30f),
+            onValueChange = { onUpdateScene(scene.copy(missileCount = it.toInt().coerceIn(1, 30))) },
+            valueRange = 1f..30f,
+            colors = SliderDefaults.colors(thumbColor = BeatCoral, activeTrackColor = BeatCoral),
+            modifier = Modifier.testTag("missile_count_slider")
         )
 
         Row(
@@ -588,6 +719,45 @@ internal fun SceneCompareAndTacticalTab(
                 valueRange = 100f..8000f,
                 colors = SliderDefaults.colors(thumbColor = BeatCoral, activeTrackColor = BeatCoral)
             )
+        }
+
+        HorizontalDivider(color = StrokeSubtle)
+
+        // Per-Clip Sound VFX Control
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.AutoMirrored.Filled.VolumeUp, "Clip action sound VFX", tint = TelemetryCyan, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Clip Action Sound VFX (ক্লিপ সাউন্ড ও স্টাইল)", style = MaterialTheme.typography.titleSmall, color = TelemetryCyan)
+        }
+        InspectorToggleRow(
+            label = "Enable Sound Effects for This Clip",
+            checked = scene.sfxEnabled,
+            onToggle = { onUpdateScene(scene.copy(sfxEnabled = !scene.sfxEnabled)) }
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Clip SFX Volume", style = MaterialTheme.typography.bodyMedium)
+            Text("${(scene.sfxVolume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+        }
+        Slider(
+            value = scene.sfxVolume.coerceIn(0f, 1.5f),
+            onValueChange = { onUpdateScene(scene.copy(sfxVolume = it)) },
+            enabled = scene.sfxEnabled,
+            valueRange = 0f..1.5f,
+            colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan),
+            modifier = Modifier.testTag("clip_sfx_volume_slider")
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SfxStyle.entries.forEach { sStyle ->
+                FilterChip(
+                    selected = scene.sfxStyleOverride == sStyle,
+                    onClick = { onUpdateScene(scene.copy(sfxStyleOverride = sStyle)) },
+                    label = { Text(sStyle.displayName, style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.testTag("clip_sfx_style_${sStyle.name}")
+                )
+            }
         }
     }
 }

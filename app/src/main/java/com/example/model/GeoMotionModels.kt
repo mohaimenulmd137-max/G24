@@ -199,6 +199,18 @@ enum class TimelineCommandAction {
     CLEAR_ALL
 }
 
+enum class SfxStyle(val displayName: String, val bengaliName: String) {
+    AUTO("Auto (Smart)", "অটো সাউন্ড"),
+    BORDER_DRAW("Border Draw", "সীমানা আঁকা"),
+    MISSILE_STRIKE("Missile & Blast", "মিসাইল ও বিস্ফোরণ"),
+    JET_FLYBY("Jet / Flight", "বিমান / ড্রোন"),
+    TANK_ARMOR("Tank / Convoy", "ট্যাংক / গাড়ি"),
+    SUBMARINE_SONAR("Submarine Sonar", "সাবমেরিন সোনার"),
+    SATELLITE_SCAN("Satellite Radar", "স্যাটেলাইট স্ক্যান"),
+    ARMY_MARCH("Army March", "সেনা পদধ্বনি"),
+    QUIET("Mute Clip", "নিঃশব্দ")
+}
+
 data class HighlightedCountryLayer(
     val countryName: String,
     val colorHex: Int
@@ -315,10 +327,26 @@ data class AnimationScene(
     val labelOffsetY: Float = 0f,
     val labelColorHex: Int? = null,
     val showPlaceLabel: Boolean = true,
+    val showLabelBoxBg: Boolean = true,
+    val showPlaceSubtitle: Boolean = true,
+    val showLocationPin: Boolean = true,
     val hookOffsetX: Float = 0f,
     val hookOffsetY: Float = 0f,
     val lowerThirdOffsetX: Float = 0f,
     val lowerThirdOffsetY: Float = 0f,
+    val counterOffsetX: Float = 0f,
+    val counterOffsetY: Float = 0f,
+    val yearTickerOffsetX: Float = 0f,
+    val yearTickerOffsetY: Float = 0f,
+    val blocOffsetX: Float = 0f,
+    val blocOffsetY: Float = 0f,
+    // Manual Per-Action Start/End Timing (0.0 .. 1.0 of clip/transition window)
+    val actionStartFraction: Float = 0.0f,
+    val actionEndFraction: Float = 0.88f,
+    // Per-Clip Sound VFX Overrides
+    val sfxEnabled: Boolean = true,
+    val sfxVolume: Float = 1.0f,
+    val sfxStyleOverride: SfxStyle = SfxStyle.AUTO,
     // Documentary Pro Animation Effects
     val countryPopOut3D: Boolean = false,
     val kenBurnsDrift: Boolean = false,
@@ -367,6 +395,9 @@ data class VideoProject(
     val showBeatPulse: Boolean = true,
     val beatSyncEnabled: Boolean = true,
     val useRealMapTiles: Boolean = true,
+    val sfxEnabled: Boolean = true,
+    val sfxVolume: Float = 0.85f,
+    val musicVolume: Float = 0.70f,
     val scenes: List<AnimationScene> = emptyList(),
     val audioTrack: AudioTrackInfo? = null,
     val gpsTrack: List<GpsPoint> = emptyList(),

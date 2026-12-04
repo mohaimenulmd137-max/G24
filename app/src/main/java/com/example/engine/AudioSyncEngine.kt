@@ -30,6 +30,7 @@ class AudioSyncEngine(private val context: Context) {
 
     private var mediaPlayer: MediaPlayer? = null
     private var preparedPath: String? = null
+    private var currentVolume: Float = 0.7f
 
     data class BuiltInPreset(
         val id: String,
@@ -357,17 +358,29 @@ class AudioSyncEngine(private val context: Context) {
         }
     }
 
-    fun prepareAudio(track: AudioTrackInfo?) {
+    fun setVolume(volume: Float) {
+        currentVolume = volume.coerceIn(0f, 1.0f)
+        runCatching {
+            mediaPlayer?.setVolume(currentVolume, currentVolume)
+        }
+    }
+
+    fun prepareAudio(track: AudioTrackInfo?, volume: Float = currentVolume) {
+        currentVolume = volume.coerceIn(0f, 1.0f)
         if (track == null) {
             stopAndRelease()
             return
         }
-        if (preparedPath == track.localFilePath && mediaPlayer != null) return
+        if (preparedPath == track.localFilePath && mediaPlayer != null) {
+            setVolume(currentVolume)
+            return
+        }
         stopAndRelease()
         try {
             val mp = MediaPlayer().apply {
                 setDataSource(track.localFilePath)
                 isLooping = true
+                setVolume(currentVolume, currentVolume)
                 prepare()
             }
             mediaPlayer = mp
@@ -381,6 +394,7 @@ class AudioSyncEngine(private val context: Context) {
     fun playFrom(positionMs: Long) {
         val mp = mediaPlayer ?: return
         try {
+            mp.setVolume(currentVolume, currentVolume)
             val dur = mp.duration.takeIf { it > 0 } ?: return
             mp.seekTo((positionMs % dur).toInt())
             if (!mp.isPlaying) mp.start()

@@ -10,16 +10,22 @@ import com.example.model.VideoProject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -38,8 +44,8 @@ class RealMapTileEngine(context: Context) {
     private val tileCacheDir = File(context.cacheDir, "map_tiles").apply { mkdirs() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // ~24MB in-memory LRU cache of decoded 256x256 tile Bitmaps
-    private val memoryCache = object : LruCache<String, Bitmap>(180) {}
+    // Large in-memory LRU cache of decoded 256x256 tile Bitmaps so tilted 1080p/4K frames stay hot
+    private val memoryCache = object : LruCache<String, Bitmap>(450) {}
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
 
     private val _tileVersion = MutableStateFlow(0L)
@@ -85,44 +91,67 @@ class RealMapTileEngine(context: Context) {
     }
 
     /**
-     * Synchronously preloads visible map tiles along the entire project's scene path
-     * before offscreen MP4 rendering so exported videos show crisp real imagery.
+     * Synchronously preloads visible map tiles along the entire timeline — accounting for
+     * export resolution, 3D horizon tilt flare, 360° bearing, and pan zoom dips — so
+     * exported Satellite/Street MP4 frames never have missing or cut-off outer edges.
      */
     suspend fun preloadProjectTiles(
         project: VideoProject,
         onProgress: (Float, String) -> Unit,
-        tileZoomBoost: Int = 0
+        tileZoomBoost: Int = 0,
+        targetWidth: Float = 1280f,
+        targetHeight: Float = 720f
     ) = withContext(Dispatchers.IO) {
-        if (!project.useRealMapTiles) return@withContext
+        if (!project.useRealMapTiles || project.scenes.isEmpty()) return@withContext
         val tasks = linkedSetOf<TileSpec>()
+        val cameraSampler = MapCanvasRenderer(null)
+        val totalMs = project.totalDurationMs.coerceAtLeast(1_000L)
 
+        // Collect key timeline timestamps (scene starts/mids/ends + uniform samples across pans)
+        val sampleTimes = linkedSetOf<Long>()
+        var accMs = 0L
         project.scenes.forEach { scene ->
-            if (scene.sceneType == SceneType.BLANK_PAUSE) return@forEach
-            val style = scene.mapStyleOverride ?: project.mapStyle
-            val z = (scene.zoom.toInt() + tileZoomBoost).coerceIn(2, 17)
-            val points = buildList {
-                add(scene.lat to scene.lon)
-                if (scene.originLat != null && scene.originLon != null) {
-                    add(scene.originLat to scene.originLon)
-                }
-                scene.routeWaypoints.forEach { wp -> add(wp.lat to wp.lon) }
+            if (scene.sceneType != SceneType.BLANK_PAUSE) {
+                sampleTimes.add(accMs)
+                sampleTimes.add(accMs + (scene.transitionMs / 3L))
+                sampleTimes.add(accMs + (scene.transitionMs * 2L / 3L))
+                sampleTimes.add(accMs + (scene.durationMs / 2L))
+                sampleTimes.add((accMs + scene.durationMs - 80L).coerceAtLeast(accMs))
             }
-            // Preload destination neighborhood + waypoints + regional overview zoom
-            val zoomLevels = listOf(z, (z - 3).coerceAtLeast(2), 2).distinct()
-            for (zl in zoomLevels) {
+            accMs += scene.durationMs
+        }
+        val stepCount = (totalMs / 400L).toInt().coerceIn(12, 80)
+        for (i in 0..stepCount) {
+            sampleTimes.add((i.toLong() * totalMs) / stepCount)
+        }
+
+        val rendererZoomBoost = if (maxOf(targetWidth, targetHeight) >= 2200f || tileZoomBoost > 0) 1 else 0
+
+        for (tMs in sampleTimes) {
+            val (_, activeScene, _) = cameraSampler.findSceneAt(project, tMs)
+            if (activeScene?.sceneType == SceneType.BLANK_PAUSE) continue
+            val style = activeScene?.mapStyleOverride ?: project.mapStyle
+            val cam = cameraSampler.computeCameraAt(project, tMs)
+            val detailZ = (floor(cam.zoom.toDouble()).toInt() + rendererZoomBoost).coerceIn(1, 17)
+            val coarseZ = (detailZ - 2).coerceIn(1, 15)
+
+            // Collect both coarse base pass (prevents any horizon corner gap) and crisp detail pass
+            val levels = if (coarseZ != detailZ) listOf(coarseZ, detailZ) else listOf(detailZ)
+            for (zl in levels) {
+                val bounds = MapCanvasRenderer.computeVisibleTileBounds(
+                    width = targetWidth,
+                    height = targetHeight,
+                    cam = cam,
+                    tileZ = zl,
+                    maxSpanPerAxis = if (zl == coarseZ) 22 else 28
+                )
                 val n = 1 shl zl
-                val radius = if (zl == z && points.size == 1) 2 else 1
-                for ((pLat, pLon) in points) {
-                    val cx = lonToTileX(pLon, zl)
-                    val cy = latToTileY(pLat, zl)
-                    for (dx in -radius..radius) {
-                        for (dy in -radius..radius) {
-                            val tx = ((cx + dx) % n + n) % n
-                            val ty = (cy + dy).coerceIn(0, n - 1)
-                            tasks.add(TileSpec(style, zl, tx, ty, false))
-                            if (style == MapStyle.SATELLITE_HYBRID) {
-                                tasks.add(TileSpec(style, zl, tx, ty, true))
-                            }
+                for (tx in bounds.minTx..bounds.maxTx) {
+                    val wrappedX = ((tx % n) + n) % n
+                    for (ty in bounds.minTy..bounds.maxTy) {
+                        tasks.add(TileSpec(style, zl, wrappedX, ty, false))
+                        if (zl == detailZ && style == MapStyle.SATELLITE_HYBRID) {
+                            tasks.add(TileSpec(style, zl, wrappedX, ty, true))
                         }
                     }
                 }
@@ -130,17 +159,36 @@ class RealMapTileEngine(context: Context) {
         }
 
         if (tasks.isEmpty()) return@withContext
-        val total = tasks.size
-        var done = 0
-        for (spec in tasks) {
+        val missing = tasks.filter { spec ->
             val key = cacheKey(spec.style, spec.z, spec.x, spec.y, spec.isOverlay)
-            if (getFromCacheOrDisk(spec.style, spec.z, spec.x, spec.y, spec.isOverlay, key) == null) {
-                fetchAndCacheSync(spec.style, spec.z, spec.x, spec.y, spec.isOverlay, key)
-            }
-            done++
-            if (done % 4 == 0 || done == total) {
-                onProgress(done.toFloat() / total * 0.12f, "Caching real map tiles ($done/$total)...")
-            }
+            getFromCacheOrDisk(spec.style, spec.z, spec.x, spec.y, spec.isOverlay, key) == null
+        }
+        if (missing.isEmpty()) {
+            onProgress(0.12f, "Map tiles ready in cache (${tasks.size})...")
+            return@withContext
+        }
+
+        val total = missing.size
+        val doneCount = AtomicInteger(0)
+        val semaphore = Semaphore(8)
+
+        coroutineScope {
+            missing.map { spec ->
+                async {
+                    semaphore.withPermit {
+                        val key = cacheKey(spec.style, spec.z, spec.x, spec.y, spec.isOverlay)
+                        val loaded = fetchAndCacheSync(spec.style, spec.z, spec.x, spec.y, spec.isOverlay, key)
+                        if (loaded == null) {
+                            // One lightweight retry on transient socket timeout
+                            fetchAndCacheSync(spec.style, spec.z, spec.x, spec.y, spec.isOverlay, key)
+                        }
+                        val done = doneCount.incrementAndGet()
+                        if (done % 4 == 0 || done == total) {
+                            onProgress(done.toFloat() / total * 0.12f, "Caching full satellite tiles ($done/$total)...")
+                        }
+                    }
+                }
+            }.awaitAll()
         }
     }
 

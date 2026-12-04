@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
-import com.example.model.AudioTrackInfo
 import com.example.model.ExportResolution
 import com.example.model.VideoProject
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +27,7 @@ import kotlin.coroutines.coroutineContext
 /**
  * Real MP4 Video Exporter (H.264 AVC + AAC Audio via MediaCodec & MediaMuxer).
  * Supports 1-second to 60-minute (1 hour) timelines with preloaded real map tiles
- * and low-memory looped AAC audio muxing.
+ * and streaming mixed background music + procedural map SFX audio muxing.
  */
 class Mp4VideoExporter(
     private val context: Context,
@@ -49,12 +48,6 @@ class Mp4VideoExporter(
         val presentationTimeUs: Long
     )
 
-    private data class PreparedAudioLoop(
-        val format: MediaFormat,
-        val packets: List<EncodedAudioPacket>,
-        val clipDurationUs: Long
-    )
-
     suspend fun exportProjectToMp4(
         project: VideoProject,
         fps: Int = 24,
@@ -71,26 +64,7 @@ class Mp4VideoExporter(
         val outFile = File(exportDir, "${safeTitle}_${System.currentTimeMillis()}.mp4")
         if (outFile.exists()) outFile.delete()
 
-        // 1. Preload real map tiles along the route so exported frames show real Satellite/Street imagery
-        onProgress(0.02f, "Caching real map tiles...")
-        tileEngine.preloadProjectTiles(
-            project = project,
-            onProgress = onProgress,
-            tileZoomBoost = if (resolution == ExportResolution.UHD_4K) 1 else 0
-        )
-        coroutineContext.ensureActive()
-
-        // 2. Pre-encode one loop cycle of audio (max 3 min cycle) -> O(1) RAM even for 1-hour video!
-        var preparedAudio: PreparedAudioLoop? = null
-        val audioTrack = project.audioTrack
-        if (audioTrack != null && File(audioTrack.localFilePath).exists()) {
-            onProgress(0.14f, "Preparing AAC audio track...")
-            preparedAudio = runCatching {
-                encodeAudioLoopCycle(audioTrack, minOf(durationMs, 180_000L))
-            }.getOrNull()
-        }
-
-        // 3. Negotiate hardware/platform video encoder (supports 4K AVC/HEVC with safe fallback)
+        // 1. Negotiate hardware/platform video encoder first so we know exact export dimensions
         val candidateResolutions = buildList {
             add(resolution)
             if (resolution == ExportResolution.UHD_4K) {
@@ -172,6 +146,105 @@ class Mp4VideoExporter(
             }
         }
 
+        // 2. Preload ALL real map tiles for exact export resolution, aspect ratio & 3D tilt horizon
+        onProgress(0.02f, "Caching full satellite & map tiles...")
+        tileEngine.preloadProjectTiles(
+            project = project,
+            onProgress = onProgress,
+            tileZoomBoost = if (resolution == ExportResolution.UHD_4K) 1 else 0,
+            targetWidth = width.toFloat(),
+            targetHeight = height.toFloat()
+        )
+        coroutineContext.ensureActive()
+
+        // 3. Prepare streaming Music + Procedural SFX AAC encoder (supports music+SFX OR SFX-only!)
+        val sampleRate = SoundEffectsEngine.SAMPLE_RATE
+        val audioTrack = project.audioTrack
+        val musicLoopPcm = if (audioTrack != null && File(audioTrack.localFilePath).exists() && project.musicVolume > 0.01f) {
+            onProgress(0.14f, "Decoding background audio for mix...")
+            runCatching { decodeAudioToMono44kPcm(audioTrack.localFilePath, minOf(durationMs, 180_000L)) }.getOrNull()
+        } else null
+        val sfxEvents = SoundEffectsEngine.buildTimelineSfxEvents(project)
+        val hasAudio = musicLoopPcm != null || sfxEvents.isNotEmpty()
+
+        var aacEncoder: MediaCodec? = null
+        var aacOutputFormat: MediaFormat? = null
+        val bufferedInitAudio = mutableListOf<EncodedAudioPacket>()
+        val totalTimelineSamples = ((durationMs / 1000.0) * sampleRate).toLong().coerceAtLeast(sampleRate.toLong())
+        var audioSampleCursor = 0L
+        var audioInputDone = false
+        var audioOutputDone = false
+
+        if (hasAudio) {
+            runCatching {
+                val aacFmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
+                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
+                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+                }
+                val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                enc.configure(aacFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                enc.start()
+                aacEncoder = enc
+
+                val aacInfo = MediaCodec.BufferInfo()
+                var primeLoops = 0
+                while (aacOutputFormat == null && !audioOutputDone && primeLoops < 48) {
+                    primeLoops++
+                    if (!audioInputDone) {
+                        val inIdx = enc.dequeueInputBuffer(5_000L)
+                        if (inIdx >= 0) {
+                            val buf = enc.getInputBuffer(inIdx)!!
+                            buf.clear()
+                            if (audioSampleCursor >= totalTimelineSamples) {
+                                enc.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                audioInputDone = true
+                            } else {
+                                val chunkCount = minOf(buf.capacity() / 2, (totalTimelineSamples - audioSampleCursor).toInt())
+                                val pcmChunk = ShortArray(chunkCount)
+                                SoundEffectsEngine.mixMusicAndSfxChunk(
+                                    musicLoopPcm = musicLoopPcm,
+                                    musicVolume = project.musicVolume,
+                                    events = sfxEvents,
+                                    startSample = audioSampleCursor,
+                                    outBuffer = pcmChunk,
+                                    sampleRate = sampleRate
+                                )
+                                val ordered = buf.order(ByteOrder.LITTLE_ENDIAN)
+                                for (i in 0 until chunkCount) ordered.putShort(pcmChunk[i])
+                                val ptsUs = (audioSampleCursor * 1_000_000L) / sampleRate
+                                audioSampleCursor += chunkCount
+                                enc.queueInputBuffer(inIdx, 0, chunkCount * 2, ptsUs, 0)
+                            }
+                        }
+                    }
+                    val outIdx = enc.dequeueOutputBuffer(aacInfo, 5_000L)
+                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        aacOutputFormat = enc.outputFormat
+                    } else if (outIdx >= 0) {
+                        val outBuf = enc.getOutputBuffer(outIdx)
+                        if (outBuf != null && (aacInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && aacInfo.size > 0) {
+                            outBuf.position(aacInfo.offset)
+                            outBuf.limit(aacInfo.offset + aacInfo.size)
+                            val bytes = ByteArray(aacInfo.size)
+                            outBuf.get(bytes)
+                            bufferedInitAudio.add(EncodedAudioPacket(bytes, aacInfo.flags, aacInfo.presentationTimeUs))
+                        }
+                        enc.releaseOutputBuffer(outIdx, false)
+                        if ((aacInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            audioOutputDone = true
+                        }
+                    }
+                }
+            }.onFailure {
+                runCatching { aacEncoder?.stop() }
+                runCatching { aacEncoder?.release() }
+                aacEncoder = null
+                aacOutputFormat = null
+                bufferedInitAudio.clear()
+            }
+        }
+
         onProgress(0.18f, "Initializing $codecLabel encoder (${width}x${height} @ ${safeFps}fps)...")
         val inputSurface = videoCodec.createInputSurface()
         videoCodec.start()
@@ -194,8 +267,9 @@ class Mp4VideoExporter(
                 } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     if (!muxerStarted) {
                         videoTrackIdx = muxer.addTrack(videoCodec.outputFormat)
-                        if (preparedAudio != null) {
-                            audioTrackIdx = muxer.addTrack(preparedAudio.format)
+                        val aFmt = aacOutputFormat
+                        if (aFmt != null) {
+                            audioTrackIdx = muxer.addTrack(aFmt)
                         }
                         muxer.start()
                         muxerStarted = true
@@ -250,28 +324,74 @@ class Mp4VideoExporter(
             onProgress(0.90f, "Finalizing video stream...")
             drainVideoEncoder(endOfStream = true)
 
-            if (muxerStarted && audioTrackIdx >= 0 && preparedAudio != null && preparedAudio.clipDurationUs > 0L) {
-                onProgress(0.93f, "Muxing synced audio track...")
-                val targetTotalUs = durationMs * 1000L
-                var loopOffsetUs = 0L
-                while (loopOffsetUs < targetTotalUs) {
-                    coroutineContext.ensureActive()
-                    for (pkt in preparedAudio.packets) {
-                        val pts = loopOffsetUs + pkt.presentationTimeUs
-                        if (pts >= targetTotalUs) break
-                        val buf = ByteBuffer.wrap(pkt.data)
-                        val info = MediaCodec.BufferInfo().apply {
-                            set(0, pkt.data.size, pts, pkt.flags)
-                        }
-                        muxer.writeSampleData(audioTrackIdx, buf, info)
+            val enc = aacEncoder
+            if (muxerStarted && audioTrackIdx >= 0 && enc != null) {
+                onProgress(0.93f, "Mixing music & sound VFX track...")
+                for (pkt in bufferedInitAudio) {
+                    val info = MediaCodec.BufferInfo().apply {
+                        set(0, pkt.data.size, pkt.presentationTimeUs, pkt.flags)
                     }
-                    loopOffsetUs += preparedAudio.clipDurationUs
+                    muxer.writeSampleData(audioTrackIdx, ByteBuffer.wrap(pkt.data), info)
+                }
+                bufferedInitAudio.clear()
+
+                val aacInfo = MediaCodec.BufferInfo()
+                while (!audioOutputDone) {
+                    coroutineContext.ensureActive()
+                    if (!audioInputDone) {
+                        val inIdx = enc.dequeueInputBuffer(5_000L)
+                        if (inIdx >= 0) {
+                            val buf = enc.getInputBuffer(inIdx)!!
+                            buf.clear()
+                            if (audioSampleCursor >= totalTimelineSamples) {
+                                enc.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                audioInputDone = true
+                            } else {
+                                val chunkCount = minOf(buf.capacity() / 2, (totalTimelineSamples - audioSampleCursor).toInt())
+                                val pcmChunk = ShortArray(chunkCount)
+                                SoundEffectsEngine.mixMusicAndSfxChunk(
+                                    musicLoopPcm = musicLoopPcm,
+                                    musicVolume = project.musicVolume,
+                                    events = sfxEvents,
+                                    startSample = audioSampleCursor,
+                                    outBuffer = pcmChunk,
+                                    sampleRate = sampleRate
+                                )
+                                val ordered = buf.order(ByteOrder.LITTLE_ENDIAN)
+                                for (i in 0 until chunkCount) ordered.putShort(pcmChunk[i])
+                                val ptsUs = (audioSampleCursor * 1_000_000L) / sampleRate
+                                audioSampleCursor += chunkCount
+                                enc.queueInputBuffer(inIdx, 0, chunkCount * 2, ptsUs, 0)
+                            }
+                        }
+                    }
+
+                    val outIdx = enc.dequeueOutputBuffer(aacInfo, 5_000L)
+                    if (outIdx >= 0) {
+                        val outBuf = enc.getOutputBuffer(outIdx)
+                        if (outBuf != null && (aacInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && aacInfo.size > 0) {
+                            outBuf.position(aacInfo.offset)
+                            outBuf.limit(aacInfo.offset + aacInfo.size)
+                            val fixedInfo = MediaCodec.BufferInfo().apply {
+                                set(aacInfo.offset, aacInfo.size, aacInfo.presentationTimeUs, aacInfo.flags)
+                            }
+                            muxer.writeSampleData(audioTrackIdx, outBuf, fixedInfo)
+                        }
+                        enc.releaseOutputBuffer(outIdx, false)
+                        if ((aacInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            audioOutputDone = true
+                        }
+                    } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && audioInputDone) {
+                        // Continue waiting for EOS packet cleanly
+                    }
                 }
             }
         } catch (e: Exception) {
             if (outFile.exists()) outFile.delete()
             throw e
         } finally {
+            runCatching { aacEncoder?.stop() }
+            runCatching { aacEncoder?.release() }
             runCatching { videoCodec.stop() }
             runCatching { videoCodec.release() }
             runCatching { inputSurface.release() }
@@ -296,76 +416,6 @@ class Mp4VideoExporter(
             fileSizeMb = sizeMb,
             durationMs = durationMs
         )
-    }
-
-    private fun encodeAudioLoopCycle(track: AudioTrackInfo, maxCycleMs: Long): PreparedAudioLoop? {
-        val pcmSamples = decodeAudioToMono44kPcm(track.localFilePath, maxCycleMs) ?: return null
-        if (pcmSamples.isEmpty()) return null
-
-        val sampleRate = 44100
-        val aacFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
-        }
-
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        encoder.configure(aacFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        encoder.start()
-
-        val packets = mutableListOf<EncodedAudioPacket>()
-        var outputFormat: MediaFormat? = null
-        val info = MediaCodec.BufferInfo()
-        val totalSamples = pcmSamples.size
-        var sampleCursor = 0
-        var inputDone = false
-        var outputDone = false
-
-        try {
-            while (!outputDone) {
-                if (!inputDone) {
-                    val inIdx = encoder.dequeueInputBuffer(5_000L)
-                    if (inIdx >= 0) {
-                        val buf = encoder.getInputBuffer(inIdx)!!
-                        buf.clear()
-                        if (sampleCursor >= totalSamples) {
-                            encoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            val maxSamples = minOf(buf.capacity() / 2, totalSamples - sampleCursor)
-                            val ptsUs = (sampleCursor.toLong() * 1_000_000L) / sampleRate
-                            val ordered = buf.order(ByteOrder.LITTLE_ENDIAN)
-                            for (i in 0 until maxSamples) ordered.putShort(pcmSamples[sampleCursor + i])
-                            sampleCursor += maxSamples
-                            encoder.queueInputBuffer(inIdx, 0, maxSamples * 2, ptsUs, 0)
-                        }
-                    }
-                }
-
-                val outIdx = encoder.dequeueOutputBuffer(info, 5_000L)
-                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    outputFormat = encoder.outputFormat
-                } else if (outIdx >= 0) {
-                    val outBuf = encoder.getOutputBuffer(outIdx)
-                    if (outBuf != null && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
-                        outBuf.position(info.offset)
-                        outBuf.limit(info.offset + info.size)
-                        val bytes = ByteArray(info.size)
-                        outBuf.get(bytes)
-                        packets.add(EncodedAudioPacket(bytes, info.flags, info.presentationTimeUs))
-                    }
-                    encoder.releaseOutputBuffer(outIdx, false)
-                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
-                }
-            }
-        } finally {
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
-        }
-
-        val finalFormat = outputFormat ?: return null
-        val clipDurUs = (totalSamples.toLong() * 1_000_000L) / sampleRate
-        return if (packets.isNotEmpty()) PreparedAudioLoop(finalFormat, packets, clipDurUs) else null
     }
 
     private fun decodeAudioToMono44kPcm(filePath: String, maxCycleMs: Long): ShortArray? {

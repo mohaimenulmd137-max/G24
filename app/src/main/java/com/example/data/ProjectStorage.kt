@@ -19,6 +19,7 @@ import com.example.model.RangeRingOverlay
 import com.example.model.RouteStyle
 import com.example.model.RouteWaypoint
 import com.example.model.SceneType
+import com.example.model.SfxStyle
 import com.example.model.StatCounterOverlay
 import com.example.data.StatMetric
 import com.example.model.TrailDirection
@@ -71,6 +72,9 @@ class ProjectStorage(private val context: Context) {
         put("showBeatPulse", p.showBeatPulse)
         put("beatSyncEnabled", p.beatSyncEnabled)
         put("useRealMapTiles", p.useRealMapTiles)
+        put("sfxEnabled", p.sfxEnabled)
+        put("sfxVolume", p.sfxVolume.toDouble())
+        put("musicVolume", p.musicVolume.toDouble())
         put("lastModifiedMs", p.lastModifiedMs)
 
         val scArr = JSONArray()
@@ -189,10 +193,24 @@ class ProjectStorage(private val context: Context) {
                 put("labelOffsetY", s.labelOffsetY.toDouble())
                 if (s.labelColorHex != null) put("labelColorHex", s.labelColorHex)
                 put("showPlaceLabel", s.showPlaceLabel)
+                put("showLabelBoxBg", s.showLabelBoxBg)
+                put("showPlaceSubtitle", s.showPlaceSubtitle)
+                put("showLocationPin", s.showLocationPin)
                 put("hookOffsetX", s.hookOffsetX.toDouble())
                 put("hookOffsetY", s.hookOffsetY.toDouble())
                 put("lowerThirdOffsetX", s.lowerThirdOffsetX.toDouble())
                 put("lowerThirdOffsetY", s.lowerThirdOffsetY.toDouble())
+                put("counterOffsetX", s.counterOffsetX.toDouble())
+                put("counterOffsetY", s.counterOffsetY.toDouble())
+                put("yearTickerOffsetX", s.yearTickerOffsetX.toDouble())
+                put("yearTickerOffsetY", s.yearTickerOffsetY.toDouble())
+                put("blocOffsetX", s.blocOffsetX.toDouble())
+                put("blocOffsetY", s.blocOffsetY.toDouble())
+                put("actionStartFraction", s.actionStartFraction.toDouble())
+                put("actionEndFraction", s.actionEndFraction.toDouble())
+                put("sfxEnabled", s.sfxEnabled)
+                put("sfxVolume", s.sfxVolume.toDouble())
+                put("sfxStyleOverride", s.sfxStyleOverride.name)
                 put("countryPopOut3D", s.countryPopOut3D)
                 put("kenBurnsDrift", s.kenBurnsDrift)
                 put("cinematicFrame", s.cinematicFrame)
@@ -381,10 +399,26 @@ class ProjectStorage(private val context: Context) {
                     labelOffsetY = s.optDouble("labelOffsetY", 0.0).toFloat(),
                     labelColorHex = if (s.has("labelColorHex")) s.optInt("labelColorHex") else null,
                     showPlaceLabel = s.optBoolean("showPlaceLabel", true),
+                    showLabelBoxBg = s.optBoolean("showLabelBoxBg", true),
+                    showPlaceSubtitle = s.optBoolean("showPlaceSubtitle", true),
+                    showLocationPin = s.optBoolean("showLocationPin", true),
                     hookOffsetX = s.optDouble("hookOffsetX", 0.0).toFloat(),
                     hookOffsetY = s.optDouble("hookOffsetY", 0.0).toFloat(),
                     lowerThirdOffsetX = s.optDouble("lowerThirdOffsetX", 0.0).toFloat(),
                     lowerThirdOffsetY = s.optDouble("lowerThirdOffsetY", 0.0).toFloat(),
+                    counterOffsetX = s.optDouble("counterOffsetX", 0.0).toFloat(),
+                    counterOffsetY = s.optDouble("counterOffsetY", 0.0).toFloat(),
+                    yearTickerOffsetX = s.optDouble("yearTickerOffsetX", 0.0).toFloat(),
+                    yearTickerOffsetY = s.optDouble("yearTickerOffsetY", 0.0).toFloat(),
+                    blocOffsetX = s.optDouble("blocOffsetX", 0.0).toFloat(),
+                    blocOffsetY = s.optDouble("blocOffsetY", 0.0).toFloat(),
+                    actionStartFraction = s.optDouble("actionStartFraction", 0.0).toFloat().coerceIn(0f, 0.75f),
+                    actionEndFraction = s.optDouble("actionEndFraction", 0.88).toFloat().coerceIn(0.20f, 1.0f),
+                    sfxEnabled = s.optBoolean("sfxEnabled", true),
+                    sfxVolume = s.optDouble("sfxVolume", 1.0).toFloat().coerceIn(0f, 1.5f),
+                    sfxStyleOverride = runCatching {
+                        SfxStyle.valueOf(s.optString("sfxStyleOverride", SfxStyle.AUTO.name))
+                    }.getOrDefault(SfxStyle.AUTO),
                     countryPopOut3D = s.optBoolean("countryPopOut3D", false),
                     kenBurnsDrift = s.optBoolean("kenBurnsDrift", false),
                     cinematicFrame = s.optBoolean("cinematicFrame", false),
@@ -446,6 +480,9 @@ class ProjectStorage(private val context: Context) {
             showBeatPulse = obj.optBoolean("showBeatPulse", true),
             beatSyncEnabled = obj.optBoolean("beatSyncEnabled", true),
             useRealMapTiles = obj.optBoolean("useRealMapTiles", true),
+            sfxEnabled = obj.optBoolean("sfxEnabled", true),
+            sfxVolume = obj.optDouble("sfxVolume", 0.85).toFloat().coerceIn(0f, 1.5f),
+            musicVolume = obj.optDouble("musicVolume", 0.70).toFloat().coerceIn(0f, 1.5f),
             scenes = scenes,
             audioTrack = audioTrack,
             gpsTrack = gpsList,

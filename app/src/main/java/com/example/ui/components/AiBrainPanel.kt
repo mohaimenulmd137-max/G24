@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Mic
@@ -88,6 +89,7 @@ fun AiBrainPanel(
     onExportBrain: () -> Unit,
     onImportBrain: () -> Unit,
     onClearMemory: () -> Unit,
+    onCleanResetProject: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val quickIdeas = listOf(
@@ -163,7 +165,9 @@ fun AiBrainPanel(
                 )
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -185,6 +189,15 @@ fun AiBrainPanel(
                             selectedLabelColor = StudioObsidian
                         )
                     )
+                    OutlinedButton(
+                        onClick = onCleanResetProject,
+                        border = BorderStroke(1.dp, BeatCoral.copy(alpha = 0.65f)),
+                        modifier = Modifier.height(34.dp).testTag("ai_clean_reset_button")
+                    ) {
+                        Icon(Icons.Default.CleaningServices, "Start fresh clean project", tint = BeatCoral, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Clean Reset", color = BeatCoral, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
 
                 Row(

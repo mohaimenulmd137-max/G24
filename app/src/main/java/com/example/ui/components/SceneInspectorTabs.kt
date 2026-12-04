@@ -77,10 +77,12 @@ import com.example.viewmodel.PreviewInteractionMode
 @Composable
 fun SceneInspectorTabs(
     scene: AnimationScene,
+    showCoordinatesHud: Boolean,
     previewInteractionMode: PreviewInteractionMode,
     dragLabelTarget: DragLabelTarget,
     isSnappingRoad: Boolean,
     onUpdateScene: (AnimationScene) -> Unit,
+    onToggleHud: () -> Unit,
     onSetSceneMinSec: (sceneId: String, minutes: Int, seconds: Int) -> Unit,
     onSetInteractionMode: (PreviewInteractionMode) -> Unit,
     onSetDragTarget: (DragLabelTarget) -> Unit,
@@ -145,9 +147,11 @@ fun SceneInspectorTabs(
         )
         3 -> SceneTextAndPositionTab(
             scene = scene,
+            showCoordinatesHud = showCoordinatesHud,
             previewInteractionMode = previewInteractionMode,
             dragLabelTarget = dragLabelTarget,
             onUpdateScene = onUpdateScene,
+            onToggleHud = onToggleHud,
             onSetInteractionMode = onSetInteractionMode,
             onSetDragTarget = onSetDragTarget
         )
@@ -453,6 +457,64 @@ private fun TimeAndCameraTab(
             valueRange = 250f..6000f,
             colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan)
         )
+
+        // Manual Action / Missile Launch Delay & Impact Timing Window
+        Surface(
+            color = StudioObsidian,
+            border = BorderStroke(1.dp, StrokeSubtle),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val transSec = scene.transitionMs.coerceIn(300L, scene.durationMs) / 1000f
+            val startFrac = scene.actionStartFraction.coerceIn(0f, 0.75f)
+            val endFrac = scene.actionEndFraction.coerceIn((startFrac + 0.15f).coerceAtMost(1f), 1.0f)
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Action & Missile Timing (মিসাইল/অ্যাকশন সময়)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = RouteAmber
+                    )
+                    TextButton(
+                        onClick = { onUpdateScene(scene.copy(actionStartFraction = 0.0f, actionEndFraction = 0.88f)) }
+                    ) { Text("Reset", style = MaterialTheme.typography.labelSmall) }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Start / Launch Delay", style = MaterialTheme.typography.labelMedium)
+                    Text("${(startFrac * 100).toInt()}% (${"%.1f".format(transSec * startFrac)}s)", style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
+                }
+                Slider(
+                    value = startFrac,
+                    onValueChange = { v ->
+                        val s = v.coerceIn(0f, 0.70f)
+                        val e = maxOf(endFrac, (s + 0.15f).coerceAtMost(1.0f))
+                        onUpdateScene(scene.copy(actionStartFraction = s, actionEndFraction = e))
+                    },
+                    valueRange = 0f..0.70f,
+                    colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan),
+                    modifier = Modifier.testTag("action_start_slider")
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Finish / Impact Time", style = MaterialTheme.typography.labelMedium)
+                    Text("${(endFrac * 100).toInt()}% (${"%.1f".format(transSec * endFrac)}s)", style = MaterialTheme.typography.labelSmall, color = BeatCoral)
+                }
+                Slider(
+                    value = endFrac,
+                    onValueChange = { v ->
+                        val e = v.coerceIn(0.20f, 1.0f)
+                        val s = minOf(startFrac, (e - 0.15f).coerceAtLeast(0f))
+                        onUpdateScene(scene.copy(actionStartFraction = s, actionEndFraction = e))
+                    },
+                    valueRange = 0.20f..1.0f,
+                    colors = SliderDefaults.colors(thumbColor = BeatCoral, activeTrackColor = BeatCoral),
+                    modifier = Modifier.testTag("action_end_slider")
+                )
+            }
+        }
 
         FilledTonalButton(onClick = onCapturePreviewCamera, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.CameraAlt, "Save current map view camera", modifier = Modifier.size(16.dp))
