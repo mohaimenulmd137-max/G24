@@ -16,8 +16,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesomeMotion
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -41,10 +44,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.AnimationScene
+import com.example.model.DayNightMode
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
+import com.example.model.MapLabelFont
 import com.example.model.RangeRingOverlay
 import com.example.model.SceneType
 import com.example.model.SfxStyle
@@ -52,6 +60,7 @@ import com.example.model.StatCounterOverlay
 import com.example.model.TrailDirection
 import com.example.model.TrailLineStyle
 import com.example.model.VehicleType
+import com.example.model.WeatherEffect
 import com.example.ui.theme.BeatCoral
 import com.example.ui.theme.GpsEmerald
 import com.example.ui.theme.RouteAmber
@@ -265,6 +274,22 @@ fun ManualFxMasterDeck(
                 label = "Emerge From Map (মাটি ভেদ করে উঠে হাঁটা)",
                 checked = scene.emergeOriginFromMap,
                 onToggle = { onUpdateScene(scene.copy(emergeOriginFromMap = !scene.emergeOriginFromMap)) }
+            )
+
+            HorizontalDivider(color = StrokeSubtle)
+
+            // 2b. Weather (Moving Clouds, Rain, Storm) & Day-Night Sun/Shadow Lighting
+            WeatherAndLightingPickerSection(
+                scene = scene,
+                onUpdateScene = onUpdateScene
+            )
+
+            HorizontalDivider(color = StrokeSubtle)
+
+            // 2c. Multi-Font Bengali Label Typography Picker
+            BengaliFontPickerSection(
+                scene = scene,
+                onUpdateScene = onUpdateScene
             )
 
             HorizontalDivider(color = StrokeSubtle)
@@ -504,6 +529,8 @@ fun ManualFxMasterDeck(
                             impactCraterFire = false,
                             impactSmokeEnabled = false,
                             impactCameraShake = false,
+                            weatherEffect = WeatherEffect.NONE,
+                            dayNightMode = DayNightMode.OFF,
                             statCounter = null,
                             rangeRing = null,
                             calloutOverlay = null,
@@ -521,4 +548,110 @@ fun ManualFxMasterDeck(
             }
         }
     }
+}
+
+@Composable
+internal fun WeatherAndLightingPickerSection(
+    scene: AnimationScene,
+    onUpdateScene: (AnimationScene) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Cloud, "Weather effects", tint = TelemetryCyan, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Weather Atmosphere (মেঘ ও বৃষ্টি ইফেক্ট)", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            WeatherEffect.entries.forEach { wf ->
+                FilterChip(
+                    selected = scene.weatherEffect == wf,
+                    onClick = { onUpdateScene(scene.copy(weatherEffect = wf)) },
+                    label = { Text("${wf.bengaliName} (${wf.displayName})", style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = TelemetryCyan,
+                        selectedLabelColor = StudioObsidian
+                    ),
+                    modifier = Modifier.testTag("weather_chip_${wf.name}")
+                )
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.WbTwilight, "Day-Night lighting", tint = RouteAmber, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Day-Night Sun & Shadow (দিন-রাতের আলো)", style = MaterialTheme.typography.labelMedium, color = RouteAmber)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            DayNightMode.entries.forEach { dn ->
+                FilterChip(
+                    selected = scene.dayNightMode == dn,
+                    onClick = { onUpdateScene(scene.copy(dayNightMode = dn)) },
+                    label = { Text(dn.bengaliName, style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RouteAmber,
+                        selectedLabelColor = StudioObsidian
+                    ),
+                    modifier = Modifier.testTag("day_night_chip_${dn.name}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BengaliFontPickerSection(
+    scene: AnimationScene,
+    onUpdateScene: (AnimationScene) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.FontDownload, "Bengali label font picker", tint = GpsEmerald, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Map Label Bengali Font (বাংলা ফন্ট বাছাই)", style = MaterialTheme.typography.labelMedium, color = GpsEmerald)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MapLabelFont.entries.forEach { fontOption ->
+                val composeFamily = remember(fontOption) { fontOption.toComposeFontFamily() }
+                FilterChip(
+                    selected = scene.labelFont == fontOption,
+                    onClick = { onUpdateScene(scene.copy(labelFont = fontOption)) },
+                    label = {
+                        Text(
+                            text = fontOption.bengaliName,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = composeFamily)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = GpsEmerald,
+                        selectedLabelColor = StudioObsidian
+                    ),
+                    modifier = Modifier.testTag("label_font_chip_${fontOption.name}")
+                )
+            }
+        }
+    }
+}
+
+internal fun MapLabelFont.toComposeFontFamily(): FontFamily = when (this) {
+    MapLabelFont.DEFAULT_SANS -> FontFamily.SansSerif
+    MapLabelFont.NOTO_SANS_BENGALI -> FontFamily(Font(R.font.noto_sans_bengali))
+    MapLabelFont.NOTO_SERIF_BENGALI -> FontFamily(Font(R.font.noto_serif_bengali))
+    MapLabelFont.HIND_SILIGURI -> FontFamily(Font(R.font.hind_siliguri))
+    MapLabelFont.ATMA -> FontFamily(Font(R.font.atma))
+    MapLabelFont.MINA -> FontFamily(Font(R.font.mina))
 }

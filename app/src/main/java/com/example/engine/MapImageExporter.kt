@@ -93,6 +93,7 @@ class MapImageExporter(
         baseProject: VideoProject,
         timeMs: Long,
         request: ImageExportRequest,
+        activeManualCamera: MapCanvasRenderer.CameraState? = null,
         onProgress: (Float, String) -> Unit
     ): ImageExportUiState.Success = withContext(Dispatchers.Default) {
         val (widthPx, heightPx) = computeDimensions(request.aspectRatio, request.resolution)
@@ -155,10 +156,41 @@ class MapImageExporter(
             renderTimeMs = 4_000L
         }
 
-        if (renderProject.useRealMapTiles) {
+        val manualCamOverride = when {
+            !request.captureCurrentTimeline || baseProject.scenes.isEmpty() -> MapCanvasRenderer.CameraState(
+                lat = request.lat,
+                lon = request.lon,
+                zoom = request.zoom.coerceIn(1.2f, 17f),
+                bearing = request.bearing,
+                tiltDegrees = request.tiltDegrees.coerceIn(0f, 55f),
+                activeSceneIndex = 0,
+                sceneProgress = 1f,
+                beatEnergy = 0f
+            )
+            activeManualCamera != null -> activeManualCamera
+            else -> null
+        }
+
+        val tilePreloadProject = if (manualCamOverride != null && renderProject.scenes.isNotEmpty()) {
+            renderProject.copy(
+                scenes = renderProject.scenes.map { sc ->
+                    sc.copy(
+                        lat = manualCamOverride.lat,
+                        lon = manualCamOverride.lon,
+                        zoom = manualCamOverride.zoom,
+                        tiltDegrees = manualCamOverride.tiltDegrees,
+                        bearing = manualCamOverride.bearing
+                    )
+                }
+            )
+        } else {
+            renderProject
+        }
+
+        if (tilePreloadProject.useRealMapTiles) {
             onProgress(0.22f, "Downloading ultra-sharp ${request.resolution.label} map tiles...")
             tileEngine.preloadProjectTiles(
-                project = renderProject,
+                project = tilePreloadProject,
                 onProgress = { p, msg ->
                     onProgress(0.22f + p * 3.5f, msg)
                 },
@@ -172,19 +204,7 @@ class MapImageExporter(
         val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
-            val renderer = MapCanvasRenderer(tileEngine)
-            val manualCamOverride = if (!request.captureCurrentTimeline || baseProject.scenes.isEmpty()) {
-                MapCanvasRenderer.CameraState(
-                    lat = request.lat,
-                    lon = request.lon,
-                    zoom = request.zoom.coerceIn(1.2f, 17f),
-                    bearing = request.bearing,
-                    tiltDegrees = request.tiltDegrees.coerceIn(0f, 55f),
-                    activeSceneIndex = 0,
-                    sceneProgress = 1f,
-                    beatEnergy = 0f
-                )
-            } else null
+            val renderer = MapCanvasRenderer(tileEngine, context)
 
             renderer.renderFrame(
                 canvas = canvas,

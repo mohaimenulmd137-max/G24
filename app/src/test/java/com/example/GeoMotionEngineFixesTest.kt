@@ -8,15 +8,18 @@ import com.example.engine.MapImageExporter
 import com.example.engine.SoundEffectsEngine
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
+import com.example.model.DayNightMode
 import com.example.model.DragOverlayTarget
 import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
+import com.example.model.MapLabelFont
 import com.example.model.MarchingUnitLayer
 import com.example.model.RangeRingOverlay
 import com.example.model.SceneType
 import com.example.model.SfxStyle
 import com.example.model.VehicleType
 import com.example.model.VideoProject
+import com.example.model.WeatherEffect
 import com.example.model.collectAvailableDragTargets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -313,5 +316,29 @@ class GeoMotionEngineFixesTest {
         assertTrue(WorldPlaces.searchPlaces("আরব সাগর", limit = 3).any { it.nameEn == "Arabian Sea" })
         assertTrue(WorldPlaces.searchPlaces("Samarkand", limit = 3).any { it.nameEn == "Samarkand" })
         assertTrue(WorldPlaces.searchPlaces("Xi'an", limit = 3).any { it.nameEn == "Xi'an" })
+    }
+
+    @Test
+    fun weatherDayNightAndBengaliFontDefaultsAndVariantsWork() {
+        val defaultScene = AnimationScene(
+            placeName = "ঢাকা",
+            lat = 23.8103,
+            lon = 90.4125
+        )
+        assertEquals(WeatherEffect.NONE, defaultScene.weatherEffect)
+        assertEquals(DayNightMode.OFF, defaultScene.dayNightMode)
+        assertEquals(MapLabelFont.DEFAULT_SANS, defaultScene.labelFont)
+
+        val stylized = defaultScene.copy(
+            weatherEffect = WeatherEffect.RAIN,
+            dayNightMode = DayNightMode.DAY_TO_NIGHT,
+            labelFont = MapLabelFont.HIND_SILIGURI
+        )
+        assertEquals(WeatherEffect.RAIN, stylized.weatherEffect)
+        assertEquals(DayNightMode.DAY_TO_NIGHT, stylized.dayNightMode)
+        assertEquals(MapLabelFont.HIND_SILIGURI, stylized.labelFont)
+        assertEquals(6, MapLabelFont.entries.size)
+        assertEquals(4, WeatherEffect.entries.size)
+        assertEquals(5, DayNightMode.entries.size)
     }
 }

@@ -255,7 +255,7 @@ class Mp4VideoExporter(
         var muxerStarted = false
         var writtenVideoFrames = 0L
 
-        val renderer = MapCanvasRenderer(tileEngine)
+        val renderer = MapCanvasRenderer(tileEngine, context)
         val bufferInfo = MediaCodec.BufferInfo()
 
         fun drainVideoEncoder(endOfStream: Boolean) {

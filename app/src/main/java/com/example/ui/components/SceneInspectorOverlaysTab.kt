@@ -889,6 +889,8 @@ internal fun SceneTextAndPositionTab(
             }
         }
 
+        BengaliFontPickerSection(scene = scene, onUpdateScene = onUpdateScene)
+
         // Pin Style & Count
         Text("Pin Style & Count (${scene.pinCount})", style = MaterialTheme.typography.bodyMedium)
         Row(

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -66,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -132,6 +134,8 @@ fun GeoMotionStudioScreen(
     val isRecordingVoiceover by viewModel.isRecordingVoiceover.collectAsStateWithLifecycle()
     val voiceoverElapsedSec by viewModel.voiceoverElapsedSec.collectAsStateWithLifecycle()
     val imageExportState by viewModel.imageExportState.collectAsStateWithLifecycle()
+    val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
+    val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
 
     val isGpsTracking by viewModel.locationTracker.isTracking.collectAsStateWithLifecycle()
     val gpsStatus by viewModel.locationTracker.status.collectAsStateWithLifecycle()
@@ -292,7 +296,6 @@ fun GeoMotionStudioScreen(
                 },
                 onOpenProjects = { showProjectsSheet = true },
                 onCleanReset = { viewModel.resetCleanNewProject() },
-                onOpenImageExport = { showImageExportDialog = true },
                 onExportClick = { showExportOptions = true }
             )
         },
@@ -364,6 +367,10 @@ fun GeoMotionStudioScreen(
                                     manualCamera = manualCamera,
                                     previewInteractionMode = previewInteractionMode,
                                     dragLabelTarget = dragLabelTarget,
+                                    canUndo = canUndo,
+                                    canRedo = canRedo,
+                                    onUndo = { viewModel.undoLastCommand() },
+                                    onRedo = { viewModel.redoLastCommand() },
                                     onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
                                     onSetDragTarget = { viewModel.setDragLabelTarget(it) },
                                     onDragTargetPick = { x, y -> viewModel.selectDragTargetAt(x, y) },
@@ -443,6 +450,10 @@ fun GeoMotionStudioScreen(
                             manualCamera = manualCamera,
                             previewInteractionMode = previewInteractionMode,
                             dragLabelTarget = dragLabelTarget,
+                            canUndo = canUndo,
+                            canRedo = canRedo,
+                            onUndo = { viewModel.undoLastCommand() },
+                            onRedo = { viewModel.redoLastCommand() },
                             onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
                             onSetDragTarget = { viewModel.setDragLabelTarget(it) },
                             onDragTargetPick = { x, y -> viewModel.selectDragTargetAt(x, y) },
@@ -624,8 +635,8 @@ private fun StudioModeSwitcherBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val aiSelected = activeTab == StudioTab.AI_BRAIN
@@ -638,7 +649,7 @@ private fun StudioModeSwitcherBar(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(42.dp)
                     .clickable { onSelectAiMode() }
                     .testTag("mode_ai_brain_button")
             ) {
@@ -651,13 +662,16 @@ private fun StudioModeSwitcherBar(
                         imageVector = Icons.Default.Psychology,
                         contentDescription = "AI Brain Auto Mode",
                         tint = if (aiSelected) StudioObsidian else TelemetryCyan,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "AI Brain (অটো)",
+                        text = "AI অটো",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (aiSelected) StudioObsidian else MaterialTheme.colorScheme.onSurface
+                        color = if (aiSelected) StudioObsidian else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -668,7 +682,7 @@ private fun StudioModeSwitcherBar(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(42.dp)
                     .clickable { onSelectManualMode() }
                     .testTag("mode_manual_studio_button")
             ) {
@@ -681,13 +695,16 @@ private fun StudioModeSwitcherBar(
                         imageVector = Icons.Default.Tune,
                         contentDescription = "Manual Effects Studio Mode",
                         tint = if (manualSelected) StudioObsidian else GpsEmerald,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "Manual (ম্যানুয়াল)",
+                        text = "ম্যানুয়াল",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (manualSelected) StudioObsidian else MaterialTheme.colorScheme.onSurface
+                        color = if (manualSelected) StudioObsidian else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -697,7 +714,7 @@ private fun StudioModeSwitcherBar(
                 border = BorderStroke(1.dp, if (voiceSelected || isRecordingVoiceover) RouteAmber else StrokeSubtle),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
-                    .height(48.dp)
+                    .height(42.dp)
                     .clickable { onSelectVoiceoverMode() }
                     .testTag("mode_voiceover_button")
             ) {
@@ -719,7 +736,7 @@ private fun StudioModeSwitcherBar(
                 border = BorderStroke(1.dp, TelemetryCyan.copy(alpha = 0.55f)),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
-                    .height(48.dp)
+                    .height(42.dp)
                     .clickable { onOpen4kPhoto() }
                     .testTag("mode_4k_image_button")
             ) {
@@ -731,10 +748,16 @@ private fun StudioModeSwitcherBar(
                         imageVector = Icons.Default.CameraAlt,
                         contentDescription = "4K Location Image Downloader",
                         tint = TelemetryCyan,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("4K", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+                    Text(
+                        text = "4K",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TelemetryCyan,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -748,7 +771,6 @@ private fun StudioTopBar(
     onCycleAspectRatio: () -> Unit,
     onOpenProjects: () -> Unit,
     onCleanReset: () -> Unit,
-    onOpenImageExport: () -> Unit,
     onExportClick: () -> Unit
 ) {
     Surface(
@@ -759,101 +781,101 @@ private fun StudioTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+            IconButton(
+                onClick = onOpenProjects,
+                modifier = Modifier.size(40.dp).testTag("projects_button")
             ) {
-                IconButton(
-                    onClick = onOpenProjects,
-                    modifier = Modifier.size(44.dp).testTag("projects_button")
+                Icon(
+                    imageVector = Icons.Default.FolderCopy,
+                    contentDescription = "Projects and templates",
+                    tint = TelemetryCyan
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "GeoMotion",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = projectTitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onCleanReset,
+                modifier = Modifier.size(38.dp).testTag("clean_reset_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CleaningServices,
+                    contentDescription = "New clean project reset",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Surface(
+                color = StudioSurfaceElevated,
+                border = BorderStroke(1.dp, StrokeSubtle),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .clickable { onCycleAspectRatio() }
+                    .testTag("aspect_ratio_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.FolderCopy,
-                        contentDescription = "Projects and templates",
-                        tint = TelemetryCyan
+                        imageVector = Icons.Default.AspectRatio,
+                        contentDescription = "Cycle video aspect ratio",
+                        tint = TelemetryCyan,
+                        modifier = Modifier.size(14.dp)
                     )
-                }
-                Column(modifier = Modifier.padding(end = 6.dp)) {
-                    Text("GeoMotion", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = projectTitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        text = aspectRatio.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Button(
+                onClick = onExportClick,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TelemetryCyan,
+                    contentColor = StudioObsidian
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.height(36.dp).testTag("export_mp4_button")
             ) {
-                IconButton(
-                    onClick = onOpenImageExport,
-                    modifier = Modifier.size(48.dp).testTag("open_image_export_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CameraAlt,
-                        contentDescription = "Download 4K location image",
-                        tint = TelemetryCyan
-                    )
-                }
-
-                IconButton(
-                    onClick = onCleanReset,
-                    modifier = Modifier.size(48.dp).testTag("clean_reset_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CleaningServices,
-                        contentDescription = "New clean project reset",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Surface(
-                    color = StudioSurfaceElevated,
-                    border = BorderStroke(1.dp, StrokeSubtle),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .clickable { onCycleAspectRatio() }
-                        .testTag("aspect_ratio_button")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AspectRatio,
-                            contentDescription = "Cycle video aspect ratio",
-                            tint = TelemetryCyan,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(aspectRatio.label, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-
-                Button(
-                    onClick = onExportClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = TelemetryCyan,
-                        contentColor = StudioObsidian
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.height(40.dp).testTag("export_mp4_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = "Export MP4 video",
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("Export", style = MaterialTheme.typography.labelMedium)
-                }
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = "Export MP4 video",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "Export",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

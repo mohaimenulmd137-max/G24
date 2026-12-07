@@ -6,12 +6,14 @@ import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.AudioTrackInfo
 import com.example.model.CameraFocusMode
+import com.example.model.DayNightMode
 import com.example.model.EasingCurve
 import com.example.model.GpsPoint
 import com.example.model.HighlightStyle
 import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
+import com.example.model.MapLabelFont
 import com.example.model.MapStyle
 import com.example.model.MarchingUnitLayer
 import com.example.model.MarkerStyle
@@ -27,6 +29,7 @@ import com.example.model.TrailLineStyle
 import com.example.model.TransitionStyle
 import com.example.model.VehicleType
 import com.example.model.VideoProject
+import com.example.model.WeatherEffect
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -250,6 +253,9 @@ class ProjectStorage(private val context: Context) {
                         put("colorHex", sc.colorHex)
                     })
                 }
+                put("weatherEffect", s.weatherEffect.name)
+                put("dayNightMode", s.dayNightMode.name)
+                put("labelFont", s.labelFont.name)
             })
         }
         put("scenes", scArr)
@@ -490,7 +496,16 @@ class ProjectStorage(private val context: Context) {
                             suffix = sc.optString("suffix", ""),
                             colorHex = sc.optInt("colorHex", 0xFF00E5FF.toInt())
                         )
-                    }
+                    },
+                    weatherEffect = runCatching {
+                        WeatherEffect.valueOf(s.optString("weatherEffect", WeatherEffect.NONE.name))
+                    }.getOrDefault(WeatherEffect.NONE),
+                    dayNightMode = runCatching {
+                        DayNightMode.valueOf(s.optString("dayNightMode", DayNightMode.OFF.name))
+                    }.getOrDefault(DayNightMode.OFF),
+                    labelFont = runCatching {
+                        MapLabelFont.valueOf(s.optString("labelFont", MapLabelFont.DEFAULT_SANS.name))
+                    }.getOrDefault(MapLabelFont.DEFAULT_SANS)
                 )
             )
         }

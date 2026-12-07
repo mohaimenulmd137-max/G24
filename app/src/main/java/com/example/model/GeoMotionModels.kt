@@ -211,6 +211,30 @@ enum class SfxStyle(val displayName: String, val bengaliName: String) {
     QUIET("Mute Clip", "নিঃশব্দ")
 }
 
+enum class WeatherEffect(val displayName: String, val bengaliName: String) {
+    NONE("Clear", "স্বাভাবিক"),
+    CLOUDS("Moving Clouds", "চলমান মেঘ"),
+    RAIN("Rain", "বৃষ্টি"),
+    STORM("Storm & Rain", "ঝড় ও মেঘ-বৃষ্টি")
+}
+
+enum class DayNightMode(val displayName: String, val bengaliName: String) {
+    OFF("Neutral", "স্বাভাবিক আলো"),
+    DAYLIGHT("Bright Sun", "উজ্জ্বল সূর্য"),
+    GOLDEN_SUNSET("Sunset Glow", "গোধূলি সূর্যাস্ত"),
+    DAY_TO_NIGHT("Day ↔ Night Sweep", "দিন-রাত সূর্য/ছায়া"),
+    NIGHT_SHADOW("Night Glow", "রাতের ছায়া")
+}
+
+enum class MapLabelFont(val displayName: String, val bengaliName: String) {
+    DEFAULT_SANS("System Bold", "ডিফল্ট বোল্ড"),
+    NOTO_SANS_BENGALI("Noto Sans BN", "নোটো আধুনিক"),
+    NOTO_SERIF_BENGALI("Noto Serif BN", "নোটো শেরিফ (বই)"),
+    HIND_SILIGURI("Hind Siliguri", "হিন্দ শিলিগুড়ি"),
+    ATMA("Atma", "আত্মা (হাতের লেখা)"),
+    MINA("Mina", "মিনা (ডিজাইন)")
+}
+
 sealed interface DragOverlayTarget {
     val label: String
 
@@ -404,7 +428,11 @@ data class AnimationScene(
     val countryPopOut3D: Boolean = false,
     val kenBurnsDrift: Boolean = false,
     val cinematicFrame: Boolean = false,
-    val statCounter: StatCounterOverlay? = null
+    val statCounter: StatCounterOverlay? = null,
+    // Weather, Day-Night Lighting & Bengali Label Typography
+    val weatherEffect: WeatherEffect = WeatherEffect.NONE,
+    val dayNightMode: DayNightMode = DayNightMode.OFF,
+    val labelFont: MapLabelFont = MapLabelFont.DEFAULT_SANS
 )
 
 data class GpsPoint(

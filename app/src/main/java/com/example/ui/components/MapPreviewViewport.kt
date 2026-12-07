@@ -24,7 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.AddRoad
 import androidx.compose.material.icons.filled.OpenWith
@@ -43,6 +46,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +87,10 @@ fun MapPreviewViewport(
     manualCamera: MapCanvasRenderer.CameraState?,
     previewInteractionMode: PreviewInteractionMode,
     dragLabelTarget: DragOverlayTarget,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onSetInteractionMode: (PreviewInteractionMode) -> Unit,
     onSetDragTarget: (DragOverlayTarget) -> Unit,
     onDragTargetPick: (x: Float, y: Float) -> Unit,
@@ -108,7 +116,7 @@ fun MapPreviewViewport(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(216.dp),
+                .height(186.dp),
             contentAlignment = Alignment.Center
         ) {
             val targetRatio = project.aspectRatio.ratio
@@ -258,46 +266,122 @@ fun MapPreviewViewport(
             }
         }
 
-        // Quick Preview Mode Switcher + Drag Target Chips
+        // Quick Preview Mode Switcher + Pinned Clearly Visible Undo / Redo Buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .padding(top = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PreviewInteractionMode.entries.forEach { mode ->
-                val icon = when (mode) {
-                    PreviewInteractionMode.CAMERA -> Icons.Default.PanTool
-                    PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> Icons.Default.AddRoad
-                    PreviewInteractionMode.DRAG_LABEL -> Icons.Default.OpenWith
-                }
-                FilterChip(
-                    selected = previewInteractionMode == mode,
-                    onClick = { onSetInteractionMode(mode) },
-                    leadingIcon = { Icon(icon, mode.label, modifier = Modifier.size(14.dp)) },
-                    label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = if (mode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) RouteAmber else TelemetryCyan,
-                        selectedLabelColor = StudioObsidian
-                    ),
-                    modifier = Modifier.height(30.dp).testTag("preview_mode_${mode.name}")
-                )
-            }
-            if (previewInteractionMode == PreviewInteractionMode.DRAG_LABEL) {
-                val activeScene = renderer.findSceneAt(project, currentTimeMs).second
-                val targets = collectAvailableDragTargets(
-                    scene = activeScene,
-                    showCoordinatesHud = project.showCoordinatesHud,
-                    showCompass = project.showCompass
-                )
-                targets.forEach { t ->
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PreviewInteractionMode.entries.forEach { mode ->
+                    val icon = when (mode) {
+                        PreviewInteractionMode.CAMERA -> Icons.Default.PanTool
+                        PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> Icons.Default.AddRoad
+                        PreviewInteractionMode.DRAG_LABEL -> Icons.Default.OpenWith
+                    }
                     FilterChip(
-                        selected = dragLabelTarget == t,
-                        onClick = { onSetDragTarget(t) },
-                        label = { Text(t.label, style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.height(30.dp)
+                        selected = previewInteractionMode == mode,
+                        onClick = { onSetInteractionMode(mode) },
+                        leadingIcon = { Icon(icon, mode.label, modifier = Modifier.size(14.dp)) },
+                        label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = if (mode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) RouteAmber else TelemetryCyan,
+                            selectedLabelColor = StudioObsidian
+                        ),
+                        modifier = Modifier.height(32.dp).testTag("preview_mode_${mode.name}")
+                    )
+                }
+                if (previewInteractionMode == PreviewInteractionMode.DRAG_LABEL) {
+                    val activeScene = renderer.findSceneAt(project, currentTimeMs).second
+                    val targets = collectAvailableDragTargets(
+                        scene = activeScene,
+                        showCoordinatesHud = project.showCoordinatesHud,
+                        showCompass = project.showCompass
+                    )
+                    targets.forEach { t ->
+                        FilterChip(
+                            selected = dragLabelTarget == t,
+                            onClick = { onSetDragTarget(t) },
+                            label = { Text(t.label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.height(32.dp)
+                        )
+                    }
+                }
+            }
+
+            // Always-Visible Undo & Redo Buttons
+            Surface(
+                color = if (canUndo) StudioSurfaceElevated else StudioSurface,
+                border = BorderStroke(
+                    1.dp,
+                    if (canUndo) TelemetryCyan.copy(alpha = 0.7f) else StrokeSubtle
+                ),
+                shape = RoundedCornerShape(9.dp),
+                modifier = Modifier
+                    .height(32.dp)
+                    .clickable(enabled = canUndo) { onUndo() }
+                    .testTag("undo_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Undo,
+                        contentDescription = "Undo last action",
+                        tint = if (canUndo) TelemetryCyan else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "Undo",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (canUndo) TelemetryCyan else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip
+                    )
+                }
+            }
+
+            Surface(
+                color = if (canRedo) StudioSurfaceElevated else StudioSurface,
+                border = BorderStroke(
+                    1.dp,
+                    if (canRedo) RouteAmber.copy(alpha = 0.7f) else StrokeSubtle
+                ),
+                shape = RoundedCornerShape(9.dp),
+                modifier = Modifier
+                    .height(32.dp)
+                    .clickable(enabled = canRedo) { onRedo() }
+                    .testTag("redo_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Redo,
+                        contentDescription = "Redo last action",
+                        tint = if (canRedo) RouteAmber else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "Redo",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (canRedo) RouteAmber else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip
                     )
                 }
             }

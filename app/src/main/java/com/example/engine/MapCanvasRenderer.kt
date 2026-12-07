@@ -1,5 +1,6 @@
 package com.example.engine
 
+import android.content.Context
 import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -8,16 +9,20 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import androidx.core.content.res.ResourcesCompat
+import com.example.R
 import com.example.data.CountryStatsCatalog
 import com.example.data.StatMetric
 import com.example.data.WorldAtlasData
 import com.example.model.ActionSpeed
 import com.example.model.AnimationScene
 import com.example.model.CameraFocusMode
+import com.example.model.DayNightMode
 import com.example.model.DragOverlayTarget
 import com.example.model.EasingCurve
 import com.example.model.GpsPoint
@@ -25,6 +30,7 @@ import com.example.model.HighlightStyle
 import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
+import com.example.model.MapLabelFont
 import com.example.model.MapStyle
 import com.example.model.MarchingUnitLayer
 import com.example.model.MarkerStyle
@@ -37,7 +43,9 @@ import com.example.model.TrailLineStyle
 import com.example.model.TransitionStyle
 import com.example.model.VehicleType
 import com.example.model.VideoProject
+import com.example.model.WeatherEffect
 import com.example.model.formatDurationHms
+import java.util.EnumMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -59,7 +67,10 @@ import kotlin.math.tan
  * animated route vehicles (Plane/Car/Ship/Train/Drone), distance callouts,
  * title cards, blank pauses, and HUD telemetry.
  */
-class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
+class MapCanvasRenderer(
+    private val tileEngine: RealMapTileEngine? = null,
+    private val context: Context? = null
+) {
 
     data class CameraState(
         val lat: Double,
@@ -97,11 +108,38 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val defaultLabelTypeface: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        typeface = defaultLabelTypeface
     }
     private val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.MONOSPACE
+    }
+    private val fxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val loadedFontCache = EnumMap<MapLabelFont, Typeface>(MapLabelFont::class.java)
+
+    private fun resolveTypeface(font: MapLabelFont): Typeface {
+        loadedFontCache[font]?.let { return it }
+        val ctx = context
+        val resolved = if (ctx != null && font != MapLabelFont.DEFAULT_SANS) {
+            val resId = when (font) {
+                MapLabelFont.DEFAULT_SANS -> 0
+                MapLabelFont.NOTO_SANS_BENGALI -> R.font.noto_sans_bengali
+                MapLabelFont.NOTO_SERIF_BENGALI -> R.font.noto_serif_bengali
+                MapLabelFont.HIND_SILIGURI -> R.font.hind_siliguri
+                MapLabelFont.ATMA -> R.font.atma
+                MapLabelFont.MINA -> R.font.mina
+            }
+            if (resId != 0) {
+                runCatching { ResourcesCompat.getFont(ctx, resId) }.getOrNull() ?: defaultLabelTypeface
+            } else {
+                defaultLabelTypeface
+            }
+        } else {
+            defaultLabelTypeface
+        }
+        loadedFontCache[font] = resolved
+        return resolved
     }
 
     data class OverlayHitBox(
@@ -342,6 +380,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         }
         val (sceneIdx, activeScene, localTimeMs) = findSceneAt(project, timeMs)
         val activeStyle = activeScene?.mapStyleOverride ?: project.mapStyle
+        textPaint.typeface = resolveTypeface(activeScene?.labelFont ?: MapLabelFont.DEFAULT_SANS)
 
         val uiScale = (minOf(width, height) / 720f).coerceIn(0.85f, 3.2f)
 
@@ -696,6 +735,31 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 Shader.TileMode.CLAMP
             )
             canvas.drawRect(0f, 0f, width, height * 0.28f, oceanPaint)
+        }
+
+        // 8c. Day-Night Sun / Shadow & Terminator Lighting Effect
+        if (activeScene != null && activeScene.dayNightMode != DayNightMode.OFF) {
+            drawDayNightLightingOverlay(
+                canvas = canvas,
+                width = width,
+                height = height,
+                mode = activeScene.dayNightMode,
+                progress = cam.sceneProgress,
+                timeMs = timeMs,
+                uiScale = uiScale
+            )
+        }
+
+        // 8d. Animated Moving Clouds, Rain & Storm Weather Overlays
+        if (activeScene != null && activeScene.weatherEffect != WeatherEffect.NONE) {
+            drawWeatherOverlay(
+                canvas = canvas,
+                width = width,
+                height = height,
+                weather = activeScene.weatherEffect,
+                timeMs = timeMs,
+                uiScale = uiScale
+            )
         }
 
         // 9. Title Card Overlay (for TEXT_TITLE_CARD scenes)
@@ -3727,6 +3791,292 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 recordHitBox(DragOverlayTarget.Fixed.COMPASS, RectF(cx - cr, cy - cr, cx + cr, cy + cr))
             }
         }
+    }
+
+    private fun drawDayNightLightingOverlay(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        mode: DayNightMode,
+        progress: Float,
+        timeMs: Long,
+        uiScale: Float
+    ) {
+        when (mode) {
+            DayNightMode.OFF -> return
+            DayNightMode.DAYLIGHT -> {
+                val pulse = (sin(timeMs / 1600.0) * 0.04).toFloat()
+                val sunX = width * (0.82f - progress * 0.14f)
+                val sunY = height * (0.16f + pulse * 0.25f)
+                val sunR = maxOf(width, height) * 0.72f
+                fxPaint.style = Paint.Style.FILL
+                fxPaint.shader = RadialGradient(
+                    sunX, sunY, sunR,
+                    intArrayOf(0x4CFFF3B0, 0x24FFE082, 0x00FFFFFF),
+                    floatArrayOf(0f, 0.42f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width, height, fxPaint)
+                fxPaint.shader = null
+                // Crisp solar flare core
+                fxPaint.color = 0x38FFFDE7
+                canvas.drawCircle(sunX, sunY, 26f * uiScale, fxPaint)
+                fxPaint.color = 0x68FFF59D
+                canvas.drawCircle(sunX, sunY, 11f * uiScale, fxPaint)
+            }
+            DayNightMode.GOLDEN_SUNSET -> {
+                val drift = (progress * 0.12f)
+                val sunX = width * (0.78f - drift)
+                val sunY = height * (0.28f + drift * 0.5f)
+                // Diagonal warm amber sun -> deep purple-indigo dusk shadow
+                fxPaint.style = Paint.Style.FILL
+                fxPaint.shader = LinearGradient(
+                    sunX, 0f, width * 0.05f, height,
+                    intArrayOf(0x52FF9E44.toInt(), 0x28FF7043.toInt(), 0x421E1B4B.toInt(), 0x62090D1F.toInt()),
+                    floatArrayOf(0f, 0.34f, 0.72f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width, height, fxPaint)
+                fxPaint.shader = RadialGradient(
+                    sunX, sunY, maxOf(width, height) * 0.48f,
+                    intArrayOf(0x66FFD54F, 0x30FF8A65, 0x00000000),
+                    floatArrayOf(0f, 0.40f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width, height, fxPaint)
+                fxPaint.shader = null
+            }
+            DayNightMode.DAY_TO_NIGHT -> {
+                // Smoothly sweeping Earth Day-Night Terminator line from east -> west across clip progress
+                val sweep = easeInOutCubic(progress.coerceIn(0f, 1f))
+                val termX = width * (1.18f - sweep * 1.36f)
+                val band = width * 0.26f
+                fxPaint.style = Paint.Style.FILL
+                fxPaint.shader = LinearGradient(
+                    termX - band, height * 0.15f,
+                    termX + band, height * 0.85f,
+                    intArrayOf(
+                        0x26FFE082,
+                        0x40FF9800,
+                        0x621A237E.toInt(),
+                        0x7C050A18.toInt()
+                    ),
+                    floatArrayOf(0f, 0.36f, 0.62f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width, height, fxPaint)
+                fxPaint.shader = null
+
+                // Warm sun orb on sunlit half
+                val sunX = (termX - width * 0.24f).coerceIn(28f * uiScale, width - 28f * uiScale)
+                if (termX > width * 0.08f) {
+                    fxPaint.color = 0x55FFD54F
+                    canvas.drawCircle(sunX, height * 0.17f, 18f * uiScale, fxPaint)
+                    fxPaint.color = 0x26FFE082
+                    canvas.drawCircle(sunX, height * 0.17f, 34f * uiScale, fxPaint)
+                }
+
+                // Twinkling city-lights & stars inside the swept night zone (x > termX + band * 0.25f)
+                drawNightAmbientLights(
+                    canvas = canvas,
+                    width = width,
+                    height = height,
+                    minX = (termX + band * 0.18f).coerceAtLeast(0f),
+                    timeMs = timeMs,
+                    uiScale = uiScale
+                )
+            }
+            DayNightMode.NIGHT_SHADOW -> {
+                fxPaint.style = Paint.Style.FILL
+                fxPaint.shader = RadialGradient(
+                    width * 0.5f, height * 0.5f, maxOf(width, height) * 0.78f,
+                    intArrayOf(0x520B162C.toInt(), 0x7A040814.toInt(), 0x9202050D.toInt()),
+                    floatArrayOf(0f, 0.58f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, width, height, fxPaint)
+                fxPaint.shader = null
+                drawNightAmbientLights(
+                    canvas = canvas,
+                    width = width,
+                    height = height,
+                    minX = 0f,
+                    timeMs = timeMs,
+                    uiScale = uiScale
+                )
+            }
+        }
+    }
+
+    private fun drawNightAmbientLights(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        minX: Float,
+        timeMs: Long,
+        uiScale: Float
+    ) {
+        if (minX >= width) return
+        fxPaint.style = Paint.Style.FILL
+        fxPaint.shader = null
+        val tSec = timeMs / 1000.0
+        for (i in 0 until 26) {
+            val h1 = ((i * 2654435761L) ushr 16) and 0xFFFF
+            val h2 = (((i + 17) * 2246822519L) ushr 16) and 0xFFFF
+            val px = (h1 / 65535f) * width
+            if (px < minX) continue
+            val py = (0.08f + (h2 / 65535f) * 0.84f) * height
+            val twinkle = (0.45 + 0.55 * sin(tSec * (2.1 + (i % 5) * 0.45) + i)).toFloat()
+            val alpha = (130 * twinkle).toInt().coerceIn(25, 160)
+            val baseColor = if (i % 3 == 0) 0x0080DEEA else 0x00FFD54F
+            fxPaint.color = baseColor or (alpha shl 24)
+            canvas.drawCircle(px, py, (2.0f + (i % 3) * 0.9f) * uiScale, fxPaint)
+            fxPaint.color = baseColor or ((alpha / 3) shl 24)
+            canvas.drawCircle(px, py, (6.5f + (i % 3) * 1.8f) * uiScale, fxPaint)
+        }
+    }
+
+    private fun drawWeatherOverlay(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        weather: WeatherEffect,
+        timeMs: Long,
+        uiScale: Float
+    ) {
+        val timeSec = timeMs / 1000f
+        if (weather == WeatherEffect.RAIN || weather == WeatherEffect.STORM) {
+            // Subtle moody overcast sky tint
+            fxPaint.style = Paint.Style.FILL
+            fxPaint.shader = null
+            fxPaint.color = if (weather == WeatherEffect.STORM) 0x420A1322 else 0x260F172A
+            canvas.drawRect(0f, 0f, width, height, fxPaint)
+        }
+
+        // Moving Multi-Puff Clouds & Soft Cloud Ground Shadows
+        val cloudCount = when (weather) {
+            WeatherEffect.CLOUDS -> 11
+            WeatherEffect.RAIN -> 9
+            WeatherEffect.STORM -> 14
+            WeatherEffect.NONE -> 0
+        }
+        val wrapW = width + 320f * uiScale
+        fxPaint.style = Paint.Style.FILL
+        fxPaint.shader = null
+        for (i in 0 until cloudCount) {
+            val seedX = ((i * 733 + 119) % 1000) / 1000f
+            val seedY = ((i * 419 + 271) % 880) / 1000f + 0.05f
+            val speed = (22f + (i % 4) * 11f) * uiScale
+            val rawX = seedX * wrapW + timeSec * speed
+            val cx = ((rawX % wrapW) + wrapW) % wrapW - 160f * uiScale
+            val cy = seedY * height
+            val scale = (0.72f + (i % 5) * 0.16f) * uiScale
+
+            // 1. Soft map cloud shadow offset down-right
+            val shadowAlpha = when (weather) {
+                WeatherEffect.CLOUDS -> 40
+                WeatherEffect.RAIN -> 44
+                WeatherEffect.STORM -> 66
+                WeatherEffect.NONE -> 0
+            }
+            fxPaint.color = (shadowAlpha shl 24) or 0x00020612
+            drawCloudCluster(canvas, cx + 16f * scale, cy + 20f * scale, scale, fxPaint)
+
+            // 2. Fluffy translucent cloud body
+            val bodyColor = when (weather) {
+                WeatherEffect.CLOUDS -> 0x62F8FAFC
+                WeatherEffect.RAIN -> 0x4ACBD5E1
+                WeatherEffect.STORM -> 0x5E64748B
+                WeatherEffect.NONE -> 0
+            }
+            fxPaint.color = bodyColor
+            drawCloudCluster(canvas, cx, cy, scale, fxPaint)
+        }
+
+        // Diagonal Animated Rain Streaks & Ripple Drops
+        if (weather == WeatherEffect.RAIN || weather == WeatherEffect.STORM) {
+            val dropCount = if (weather == WeatherEffect.STORM) 120 else 78
+            val rainStroke = (if (weather == WeatherEffect.STORM) 1.8f else 1.35f) * uiScale
+            val fallSpeed = (if (weather == WeatherEffect.STORM) 640f else 460f) * uiScale
+            val windSlope = if (weather == WeatherEffect.STORM) 0.34f else 0.22f
+            val streakLen = (if (weather == WeatherEffect.STORM) 26f else 19f) * uiScale
+            val wrapH = height + 60f * uiScale
+
+            strokePaint.pathEffect = null
+            strokePaint.strokeWidth = rainStroke
+            for (i in 0 until dropCount) {
+                val sxSeed = ((i * 613 + 79) % 1000) / 1000f
+                val sySeed = ((i * 887 + 151) % 1000) / 1000f
+                val speedMul = 0.85f + (i % 5) * 0.11f
+                val dist = timeSec * fallSpeed * speedMul
+                val ry = (((sySeed * wrapH + dist) % wrapH) + wrapH) % wrapH - 30f * uiScale
+                val rx = (((sxSeed * width - dist * windSlope) % width) + width) % width
+                val alpha = 95 + (i % 4) * 30
+                strokePaint.color = (alpha shl 24) or 0x00BAE6FD
+                canvas.drawLine(
+                    rx,
+                    ry,
+                    rx - streakLen * windSlope,
+                    ry + streakLen,
+                    strokePaint
+                )
+            }
+
+            // Raindrop surface ripples
+            val rippleCount = if (weather == WeatherEffect.STORM) 14 else 9
+            strokePaint.strokeWidth = 1.2f * uiScale
+            for (r in 0 until rippleCount) {
+                val cycle = ((timeSec * (1.25f + (r % 3) * 0.25f) + r * 0.37f) % 1f)
+                val rx = (((r * 389 + 97) % 920) / 1000f + 0.04f) * width
+                val ry = (((r * 641 + 193) % 860) / 1000f + 0.08f) * height
+                val alpha = ((1f - cycle) * 115f).toInt().coerceIn(0, 120)
+                if (alpha > 8) {
+                    strokePaint.color = (alpha shl 24) or 0x00E0F2FE
+                    canvas.drawOval(
+                        rx - (3f + cycle * 11f) * uiScale,
+                        ry - (1.5f + cycle * 5.5f) * uiScale,
+                        rx + (3f + cycle * 11f) * uiScale,
+                        ry + (1.5f + cycle * 5.5f) * uiScale,
+                        strokePaint
+                    )
+                }
+            }
+
+            // Occasional Sheet Lightning Flash in Storm mode
+            if (weather == WeatherEffect.STORM) {
+                val modMs = timeMs % 4200L
+                val flashAlpha = when {
+                    modMs in 860L..980L -> 72
+                    modMs in 1060L..1140L -> 48
+                    else -> 0
+                }
+                if (flashAlpha > 0) {
+                    fxPaint.style = Paint.Style.FILL
+                    fxPaint.color = (flashAlpha shl 24) or 0x00E0F2FE
+                    canvas.drawRect(0f, 0f, width, height, fxPaint)
+                }
+            }
+        }
+    }
+
+    private fun drawCloudCluster(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        scale: Float,
+        paint: Paint
+    ) {
+        canvas.drawCircle(cx, cy, 24f * scale, paint)
+        canvas.drawCircle(cx - 22f * scale, cy + 5f * scale, 18f * scale, paint)
+        canvas.drawCircle(cx + 24f * scale, cy + 6f * scale, 19f * scale, paint)
+        canvas.drawCircle(cx + 8f * scale, cy - 10f * scale, 17f * scale, paint)
+        canvas.drawOval(
+            cx - 38f * scale,
+            cy + 2f * scale,
+            cx + 42f * scale,
+            cy + 24f * scale,
+            paint
+        )
     }
 
     private fun computeBeatEnergy(project: VideoProject, timeMs: Long): Float {

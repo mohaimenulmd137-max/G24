@@ -90,7 +90,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     val imageExporter = MapImageExporter(application, tileEngine)
     val soundEffectsEngine = SoundEffectsEngine()
     val locationTracker = LocationTracker(application)
-    val renderer = MapCanvasRenderer(tileEngine)
+    val renderer = MapCanvasRenderer(tileEngine, application)
 
     private val _project = MutableStateFlow(VideoProject())
     val project: StateFlow<VideoProject> = _project.asStateFlow()
@@ -158,6 +158,14 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     val isSnappingRoad: StateFlow<Boolean> = _isSnappingRoad.asStateFlow()
 
     private val undoStack = ArrayDeque<VideoProject>()
+    private val redoStack = ArrayDeque<VideoProject>()
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+    private var lastEditSnapshotMs = 0L
+    private var lastEditSceneId: String? = null
+    private var overlayDragSnapshotPending = false
     private var playbackJob: Job? = null
     private var voiceoverRecordJob: Job? = null
     @Volatile
@@ -273,35 +281,82 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         _stepByStepMode.value = !_stepByStepMode.value
     }
 
-    private fun pushUndoSnapshot(snapshot: VideoProject) {
-        if (undoStack.size >= 20) {
+    private fun syncHistoryFlags() {
+        _canUndo.value = undoStack.isNotEmpty()
+        _canRedo.value = redoStack.isNotEmpty()
+    }
+
+    private fun pushUndoSnapshot(snapshot: VideoProject, clearRedo: Boolean = true) {
+        if (undoStack.lastOrNull() == snapshot) return
+        if (undoStack.size >= 25) {
             undoStack.removeFirst()
         }
         undoStack.addLast(snapshot)
+        if (clearRedo) {
+            redoStack.clear()
+        }
+        syncHistoryFlags()
     }
 
     fun undoLastCommand() {
         pausePlayback()
         _manualCamera.value = null
+        lastEditSnapshotMs = 0L
+        lastEditSceneId = null
         if (undoStack.isNotEmpty()) {
+            val current = _project.value
+            if (redoStack.size >= 25) redoStack.removeFirst()
+            redoStack.addLast(current)
             val restored = undoStack.removeLast()
             _project.value = restored
-            _selectedSceneId.value = restored.scenes.firstOrNull()?.id
-            _currentTimeMs.value = 0L
+            val keepSel = restored.scenes.firstOrNull { it.id == _selectedSceneId.value }?.id
+            _selectedSceneId.value = keepSel ?: restored.scenes.firstOrNull()?.id
+            _currentTimeMs.value = _currentTimeMs.value.coerceIn(0L, restored.totalDurationMs)
             audioEngine.prepareAudio(restored.audioTrack, restored.musicVolume)
             soundEffectsEngine.updateProject(restored)
             persistCurrentProject()
+            syncHistoryFlags()
             _statusToast.value = "আগের ধাপে ফিরে যাওয়া হয়েছে (Undo)"
         } else if (_project.value.scenes.size > 1) {
-            val popped = _project.value.scenes.dropLast(1)
-            _project.value = _project.value.copy(scenes = popped, lastModifiedMs = System.currentTimeMillis())
+            val current = _project.value
+            if (redoStack.size >= 25) redoStack.removeFirst()
+            redoStack.addLast(current)
+            val popped = current.scenes.dropLast(1)
+            _project.value = current.copy(scenes = popped, lastModifiedMs = System.currentTimeMillis())
             _selectedSceneId.value = popped.lastOrNull()?.id
-            _currentTimeMs.value = 0L
+            _currentTimeMs.value = _currentTimeMs.value.coerceIn(0L, _project.value.totalDurationMs)
             soundEffectsEngine.updateProject(_project.value)
             persistCurrentProject()
-            _statusToast.value = "সর্বশেষ দৃশ্য বাতিল করা হয়েছে"
+            syncHistoryFlags()
+            _statusToast.value = "সর্বশেষ দৃশ্য বাতিল করা হয়েছে (Undo)"
         } else {
+            syncHistoryFlags()
             _statusToast.value = "বাতিল করার মতো কোনো আগের ধাপ নেই"
+        }
+    }
+
+    fun redoLastCommand() {
+        pausePlayback()
+        _manualCamera.value = null
+        lastEditSnapshotMs = 0L
+        lastEditSceneId = null
+        if (redoStack.isNotEmpty()) {
+            val current = _project.value
+            if (undoStack.size >= 25) undoStack.removeFirst()
+            undoStack.addLast(current)
+            val restored = redoStack.removeLast()
+            _project.value = restored
+            val keepSel = restored.scenes.firstOrNull { it.id == _selectedSceneId.value }?.id
+            _selectedSceneId.value = keepSel ?: restored.scenes.firstOrNull()?.id
+            _currentTimeMs.value = _currentTimeMs.value.coerceIn(0L, restored.totalDurationMs)
+            audioEngine.prepareAudio(restored.audioTrack, restored.musicVolume)
+            soundEffectsEngine.updateProject(restored)
+            persistCurrentProject()
+            syncHistoryFlags()
+            _statusToast.value = "পুনরায় করা হয়েছে (Redo)"
+        } else {
+            syncHistoryFlags()
+            _statusToast.value = "আবার করার মতো কোনো ধাপ নেই"
         }
     }
 
@@ -516,6 +571,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         if (hit != null) {
             _dragLabelTarget.value = hit
         }
+        overlayDragSnapshotPending = true
     }
 
     fun updateSearchQuery(query: String) {
@@ -709,11 +765,16 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 scene.copy(dualMarchUnits = list)
             }
         }
+        if (overlayDragSnapshotPending) {
+            pushUndoSnapshot(_project.value)
+            overlayDragSnapshotPending = false
+        }
         val list = scenes.map { if (it.id == updated.id) updated else it }
         _project.value = _project.value.copy(scenes = list)
     }
 
     fun finishOverlayDragPersist() {
+        overlayDragSnapshotPending = false
         persistCurrentProject()
     }
 
@@ -804,7 +865,10 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 cinematicFrame = src.cinematicFrame,
                 sfxEnabled = src.sfxEnabled,
                 sfxVolume = src.sfxVolume,
-                sfxStyleOverride = src.sfxStyleOverride
+                sfxStyleOverride = src.sfxStyleOverride,
+                weatherEffect = src.weatherEffect,
+                dayNightMode = src.dayNightMode,
+                labelFont = src.labelFont
             )
         }
         _project.value = current.copy(scenes = updated, lastModifiedMs = System.currentTimeMillis())
@@ -1078,8 +1142,15 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         val safeTrans = updated.transitionMs.coerceIn(250L, safeDuration)
         val clean = updated.copy(durationMs = safeDuration, transitionMs = safeTrans)
 
+        val now = System.currentTimeMillis()
+        if (now - lastEditSnapshotMs > 650L || lastEditSceneId != clean.id) {
+            pushUndoSnapshot(current)
+            lastEditSnapshotMs = now
+            lastEditSceneId = clean.id
+        }
+
         val list = current.scenes.map { if (it.id == clean.id) clean else it }
-        _project.value = current.copy(scenes = list, lastModifiedMs = System.currentTimeMillis())
+        _project.value = current.copy(scenes = list, lastModifiedMs = now)
         soundEffectsEngine.updateProject(_project.value)
         persistCurrentProject()
     }
@@ -1111,6 +1182,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         val list = _project.value.scenes.toMutableList()
         val target = index + delta
         if (index !in list.indices || target !in list.indices) return
+        pushUndoSnapshot(_project.value)
         val item = list.removeAt(index)
         list.add(target, item)
         _project.value = _project.value.copy(scenes = list, lastModifiedMs = System.currentTimeMillis())
@@ -1122,6 +1194,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         val current = _project.value
         val curTotal = current.totalDurationMs.coerceAtLeast(1000L)
         if (current.scenes.isEmpty()) return
+        pushUndoSnapshot(current)
         val ratio = targetMs.toDouble() / curTotal
         val scaled = current.scenes.map { s ->
             val d = (s.durationMs * ratio).toLong().coerceAtLeast(1_000L)
@@ -1134,6 +1207,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setMapStyle(style: MapStyle) {
+        pushUndoSnapshot(_project.value)
         val updatedScenes = _project.value.scenes.map { it.copy(accentColorHex = style.accentHex) }
         _project.value = _project.value.copy(
             mapStyle = style,
@@ -1144,36 +1218,43 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setAspectRatio(preset: AspectRatioPreset) {
+        pushUndoSnapshot(_project.value)
         _project.value = _project.value.copy(aspectRatio = preset, lastModifiedMs = System.currentTimeMillis())
         persistCurrentProject()
     }
 
     fun setRouteStyle(routeStyle: RouteStyle) {
+        pushUndoSnapshot(_project.value)
         _project.value = _project.value.copy(routeStyle = routeStyle, lastModifiedMs = System.currentTimeMillis())
         persistCurrentProject()
     }
 
     fun toggleRealMapTiles() {
+        pushUndoSnapshot(_project.value)
         _project.value = _project.value.copy(useRealMapTiles = !_project.value.useRealMapTiles)
         persistCurrentProject()
     }
 
     fun toggleGrid() {
+        pushUndoSnapshot(_project.value)
         _project.value = _project.value.copy(showGrid = !_project.value.showGrid)
         persistCurrentProject()
     }
 
     fun toggleCompass() {
+        pushUndoSnapshot(_project.value)
         _project.value = _project.value.copy(showCompass = !_project.value.showCompass)
         persistCurrentProject()
     }
 
     fun toggleHud() {
+        pushUndoSnapshot(_project.value)
         _project.value = _project.value.copy(showCoordinatesHud = !_project.value.showCoordinatesHud)
         persistCurrentProject()
     }
 
     fun toggleBeatPulse() {
+        pushUndoSnapshot(_project.value)
         _project.value = _project.value.copy(showBeatPulse = !_project.value.showBeatPulse)
         persistCurrentProject()
     }
@@ -1345,6 +1426,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                     baseProject = _project.value,
                     timeMs = _currentTimeMs.value,
                     request = request,
+                    activeManualCamera = _manualCamera.value,
                     onProgress = { progress, stage ->
                         _imageExportState.value = ImageExportUiState.Rendering(progress, stage)
                     }
