@@ -30,12 +30,19 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.AddRoad
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -69,6 +76,7 @@ import com.example.model.VideoProject
 import com.example.model.collectAvailableDragTargets
 import com.example.model.formatDurationHms
 import com.example.ui.theme.BeatCoral
+import com.example.ui.theme.GpsEmerald
 import com.example.ui.theme.RouteAmber
 import com.example.ui.theme.StrokeSubtle
 import com.example.ui.theme.StudioObsidian
@@ -89,6 +97,9 @@ fun MapPreviewViewport(
     dragLabelTarget: DragOverlayTarget,
     canUndo: Boolean,
     canRedo: Boolean,
+    isRecordingMotion: Boolean = false,
+    recordingElapsedMs: Long = 0L,
+    recordedReadyClipId: String? = null,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onSetInteractionMode: (PreviewInteractionMode) -> Unit,
@@ -103,6 +114,11 @@ fun MapPreviewViewport(
     onFinishOverlayDrag: () -> Unit,
     onResetManualCamera: () -> Unit,
     onPinCurrentSpot: () -> Unit,
+    onStopMotionRecording: () -> Unit = {},
+    onCancelMotionRecording: () -> Unit = {},
+    onExportRecordedMp4: () -> Unit = {},
+    onIsolateRecordedClip: (String) -> Unit = {},
+    onDismissRecordedReady: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
@@ -135,11 +151,12 @@ fun MapPreviewViewport(
                 modifier = frameModifier
                     .clip(RoundedCornerShape(16.dp))
                     .border(
-                        width = if (previewInteractionMode == PreviewInteractionMode.CAMERA) 1.5.dp else 2.dp,
-                        color = when (previewInteractionMode) {
-                            PreviewInteractionMode.CAMERA -> StrokeSubtle
-                            PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> RouteAmber
-                            PreviewInteractionMode.DRAG_LABEL -> TelemetryCyan
+                        width = if (isRecordingMotion) 2.5.dp else if (previewInteractionMode == PreviewInteractionMode.CAMERA) 1.5.dp else 2.dp,
+                        color = when {
+                            isRecordingMotion -> BeatCoral
+                            previewInteractionMode == PreviewInteractionMode.CAMERA -> StrokeSubtle
+                            previewInteractionMode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> RouteAmber
+                            else -> TelemetryCyan
                         },
                         shape = RoundedCornerShape(16.dp)
                     )
@@ -206,8 +223,81 @@ fun MapPreviewViewport(
                     }
                 }
 
-                // Interactive Mode Hint Pill
-                if (previewInteractionMode != PreviewInteractionMode.CAMERA) {
+                // Live Motion Recording HUD Banner (Top Center)
+                if (isRecordingMotion) {
+                    Surface(
+                        color = StudioObsidian.copy(alpha = 0.92f),
+                        border = BorderStroke(1.5.dp, BeatCoral),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 6.dp, start = 8.dp, end = 8.dp)
+                            .testTag("live_recording_hud")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FiberManualRecord,
+                                contentDescription = "Recording active",
+                                tint = BeatCoral,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "REC ${formatDurationHms(recordingElapsedMs)} • ম্যাপ সরান/জুম করুন",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Surface(
+                                color = GpsEmerald,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .clickable { onStopMotionRecording() }
+                                    .testTag("stop_motion_recording_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Stop,
+                                        contentDescription = "Save live recording",
+                                        tint = StudioObsidian,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(
+                                        text = "Save",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StudioObsidian,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = StudioSurfaceElevated,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .clickable { onCancelMotionRecording() }
+                                    .testTag("cancel_motion_recording_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Cancel recording",
+                                    tint = BeatCoral,
+                                    modifier = Modifier.padding(4.dp).size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                } else if (previewInteractionMode != PreviewInteractionMode.CAMERA) {
                     Surface(
                         color = StudioObsidian.copy(alpha = 0.86f),
                         border = BorderStroke(
@@ -232,7 +322,7 @@ fun MapPreviewViewport(
                     }
                 }
 
-                if (manualCamera != null) {
+                if (manualCamera != null && !isRecordingMotion) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -261,6 +351,97 @@ fun MapPreviewViewport(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Post-Recording Ready Bar with 1-tap Export MP4
+        if (recordedReadyClipId != null && !isRecordingMotion) {
+            Surface(
+                color = StudioSurfaceElevated,
+                border = BorderStroke(1.dp, GpsEmerald.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .testTag("recorded_ready_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "Recording saved",
+                        tint = GpsEmerald,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "ভিডিও তৈরি!",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = GpsEmerald,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (project.scenes.size > 1) {
+                        Surface(
+                            color = StudioSurface,
+                            border = BorderStroke(1.dp, RouteAmber.copy(alpha = 0.75f)),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .clickable { onIsolateRecordedClip(recordedReadyClipId) }
+                                .testTag("isolate_recorded_clip_button")
+                        ) {
+                            Text(
+                                text = "শুধু এটা রাখো",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RouteAmber,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        color = TelemetryCyan,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .clickable { onExportRecordedMp4() }
+                            .testTag("export_recorded_mp4_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = "Download MP4 video",
+                                tint = StudioObsidian,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = "Download MP4",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioObsidian,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismissRecordedReady,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss banner",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
                     }
                 }
             }

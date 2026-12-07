@@ -89,6 +89,7 @@ enum class SceneType(val displayName: String, val bengaliName: String) {
     COUNTRY_COMPARISON("Country Stats / Compare", "তুলনা ও তথ্য"),
     ROUTE_JOURNEY("Route Arc", "রুট অ্যানিমেশন"),
     ORBIT_360("360° Orbit", "৩৬০° অরবিট"),
+    FREEHAND_RECORDING("Live Recording", "লাইভ রেকর্ডিং"),
     TEXT_TITLE_CARD("Title Card", "টাইটেল কার্ড"),
     BLANK_PAUSE("Blank / Nothing", "কিছু দেখাবে না")
 }
@@ -329,6 +330,15 @@ data class StatCounterOverlay(
     val colorHex: Int = 0xFF00E5FF.toInt()
 )
 
+data class CameraKeyframe(
+    val timeMs: Long,
+    val lat: Double,
+    val lon: Double,
+    val zoom: Float,
+    val bearing: Float = 0f,
+    val tiltDegrees: Float = 24f
+)
+
 data class AnimationScene(
     val id: String = UUID.randomUUID().toString(),
     val sceneType: SceneType = SceneType.FLY_TO_PLACE,
@@ -432,7 +442,9 @@ data class AnimationScene(
     // Weather, Day-Night Lighting & Bengali Label Typography
     val weatherEffect: WeatherEffect = WeatherEffect.NONE,
     val dayNightMode: DayNightMode = DayNightMode.OFF,
-    val labelFont: MapLabelFont = MapLabelFont.DEFAULT_SANS
+    val labelFont: MapLabelFont = MapLabelFont.DEFAULT_SANS,
+    // Hand-Recorded Freehand Camera Path Keyframes
+    val cameraKeyframes: List<CameraKeyframe> = emptyList()
 )
 
 data class GpsPoint(
@@ -530,7 +542,8 @@ fun collectAvailableDragTargets(
         val primaryPinShown = scene.sceneType != SceneType.TEXT_TITLE_CARD &&
             scene.sceneType != SceneType.COUNTRY_COMPARISON &&
             scene.dualMarchUnits.isEmpty() &&
-            scene.blocBadgeTitle == null
+            scene.blocBadgeTitle == null &&
+            (scene.sceneType != SceneType.FREEHAND_RECORDING || scene.showPlaceLabel || scene.showLocationPin)
         if (primaryPinShown && scene.showPlaceLabel) {
             add(DragOverlayTarget.Fixed.PLACE_LABEL)
         }

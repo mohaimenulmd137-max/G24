@@ -8,6 +8,7 @@ import com.example.engine.MapImageExporter
 import com.example.engine.SoundEffectsEngine
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
+import com.example.model.CameraKeyframe
 import com.example.model.DayNightMode
 import com.example.model.DragOverlayTarget
 import com.example.model.HighlightedCountryLayer
@@ -340,5 +341,60 @@ class GeoMotionEngineFixesTest {
         assertEquals(6, MapLabelFont.entries.size)
         assertEquals(4, WeatherEffect.entries.size)
         assertEquals(5, DayNightMode.entries.size)
+    }
+
+    @Test
+    fun freehandMotionRecordingSmoothingAndInterpolationWork() {
+        val rawSamples = listOf(
+            CameraKeyframe(100L, 23.8, 178.0, 5.0f),
+            CameraKeyframe(150L, 24.5, 179.0, 5.5f),
+            CameraKeyframe(200L, 23.9, 179.6, 5.8f), // minor finger jitter spike
+            CameraKeyframe(250L, 25.0, -179.5, 6.2f), // crosses antimeridian
+            CameraKeyframe(300L, 25.5, -178.5, 6.8f)
+        )
+        val smoothed = MapCanvasRenderer.smoothRecordedKeyframes(rawSamples)
+        assertTrue(smoothed.size >= 3)
+        assertEquals(0L, smoothed.first().timeMs)
+        assertEquals(23.8, smoothed.first().lat, 0.001)
+        assertEquals(25.5, smoothed.last().lat, 0.001)
+        assertEquals(-178.5, smoothed.last().lon, 0.001)
+
+        // Ensure antimeridian crossing stays near +/-180 and never jumps near 0 deg
+        smoothed.forEach { kf ->
+            assertTrue("Longitude jumped across 0 meridian: ${kf.lon}", abs(kf.lon) > 170.0)
+        }
+
+        // Interpolating at midpoint smoothly crosses +/-180 and scales zoom
+        val midPose = MapCanvasRenderer.interpolateCameraKeyframes(
+            keyframes = smoothed,
+            localTimeMs = 2_000L,
+            sceneDurationMs = 4_000L
+        )
+        assertTrue("Interpolated lat should stay between start and end", midPose.lat in 23.7..25.6)
+        assertTrue("Interpolated zoom should advance cleanly", midPose.zoom in 5.0f..6.8f)
+        assertTrue("Interpolated lon stayed on Pacific side", abs(midPose.lon) > 170.0)
+
+        // Verify proportional duration scaling & endpoint interpolation on companion helper
+        val camStart = MapCanvasRenderer.interpolateCameraKeyframes(smoothed, 0L, 8_000L)
+        val camEnd = MapCanvasRenderer.interpolateCameraKeyframes(smoothed, 8_000L, 8_000L)
+        assertEquals(23.8, camStart.lat, 0.01)
+        assertEquals(25.5, camEnd.lat, 0.01)
+        assertEquals(5.0f, camStart.zoom, 0.01f)
+        assertEquals(6.8f, camEnd.zoom, 0.01f)
+
+        val recScene = AnimationScene(
+            sceneType = SceneType.FREEHAND_RECORDING,
+            placeName = "লাইভ রেকর্ডিং",
+            lat = smoothed.last().lat,
+            lon = smoothed.last().lon,
+            zoom = smoothed.last().zoom,
+            durationMs = 4_000L,
+            showPlaceLabel = false,
+            showLocationPin = false,
+            cameraKeyframes = smoothed
+        )
+        val dragTargets = collectAvailableDragTargets(recScene, showCoordinatesHud = true, showCompass = false)
+        assertFalse(dragTargets.contains(DragOverlayTarget.Fixed.PLACE_LABEL))
+        assertTrue(dragTargets.contains(DragOverlayTarget.Fixed.HUD_BAR))
     }
 }

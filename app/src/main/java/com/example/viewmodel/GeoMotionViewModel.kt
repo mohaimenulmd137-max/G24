@@ -6,6 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.GeopoliticalBlocsCatalog
@@ -26,6 +27,7 @@ import com.example.engine.RealMapTileEngine
 import com.example.engine.SoundEffectsEngine
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
+import com.example.model.CameraKeyframe
 import com.example.model.DecisionReport
 import com.example.model.DragOverlayTarget
 import com.example.model.ExportResolution
@@ -40,6 +42,7 @@ import com.example.model.TimelineCommandAction
 import com.example.model.TrailLineStyle
 import com.example.model.TransitionStyle
 import com.example.model.VideoProject
+import com.example.model.formatDurationHms
 import com.example.service.ExportForegroundService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -157,6 +160,15 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isSnappingRoad = MutableStateFlow(false)
     val isSnappingRoad: StateFlow<Boolean> = _isSnappingRoad.asStateFlow()
 
+    private val _isRecordingMotion = MutableStateFlow(false)
+    val isRecordingMotion: StateFlow<Boolean> = _isRecordingMotion.asStateFlow()
+
+    private val _recordingElapsedMs = MutableStateFlow(0L)
+    val recordingElapsedMs: StateFlow<Long> = _recordingElapsedMs.asStateFlow()
+
+    private val _recordedReadyClipId = MutableStateFlow<String?>(null)
+    val recordedReadyClipId: StateFlow<String?> = _recordedReadyClipId.asStateFlow()
+
     private val undoStack = ArrayDeque<VideoProject>()
     private val redoStack = ArrayDeque<VideoProject>()
     private val _canUndo = MutableStateFlow(false)
@@ -166,8 +178,12 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastEditSnapshotMs = 0L
     private var lastEditSceneId: String? = null
     private var overlayDragSnapshotPending = false
+    private var isStarterDemoProject = false
     private var playbackJob: Job? = null
     private var voiceoverRecordJob: Job? = null
+    private var motionRecordJob: Job? = null
+    private var motionRecordStartClockMs = 0L
+    private val recordedMotionSamples = mutableListOf<CameraKeyframe>()
     @Volatile
     private var voiceoverStopSignal = false
 
@@ -238,6 +254,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 _project.value = starter
                 _selectedSceneId.value = starterScenes.first().id
+                isStarterDemoProject = true
                 audioEngine.prepareAudio(defaultBeat, starter.musicVolume)
                 soundEffectsEngine.updateProject(starter)
                 persistCurrentProject()
@@ -287,6 +304,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun pushUndoSnapshot(snapshot: VideoProject, clearRedo: Boolean = true) {
+        isStarterDemoProject = false
         if (undoStack.lastOrNull() == snapshot) return
         if (undoStack.size >= 25) {
             undoStack.removeFirst()
@@ -537,6 +555,195 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         if (newLon < -180.0) newLon += 360.0
 
         _manualCamera.value = cur.copy(lat = newLat, lon = newLon, zoom = newZoom)
+        if (_isRecordingMotion.value) {
+            val elapsed = (SystemClock.elapsedRealtime() - motionRecordStartClockMs).coerceAtLeast(0L)
+            recordedMotionSamples.add(
+                CameraKeyframe(
+                    timeMs = elapsed,
+                    lat = newLat,
+                    lon = newLon,
+                    zoom = newZoom,
+                    bearing = cur.bearing,
+                    tiltDegrees = cur.tiltDegrees
+                )
+            )
+            _recordingElapsedMs.value = elapsed
+        }
+    }
+
+    fun toggleMotionRecording() {
+        if (_isRecordingMotion.value) {
+            stopMotionRecording()
+        } else {
+            startMotionRecording()
+        }
+    }
+
+    fun startMotionRecording() {
+        if (_isRecordingMotion.value) return
+        pausePlayback()
+        _recordedReadyClipId.value = null
+        _previewInteractionMode.value = PreviewInteractionMode.CAMERA
+
+        val startCam = _manualCamera.value ?: renderer.computeCameraAt(_project.value, _currentTimeMs.value)
+        _manualCamera.value = startCam
+        recordedMotionSamples.clear()
+        recordedMotionSamples.add(
+            CameraKeyframe(
+                timeMs = 0L,
+                lat = startCam.lat,
+                lon = startCam.lon,
+                zoom = startCam.zoom,
+                bearing = startCam.bearing,
+                tiltDegrees = startCam.tiltDegrees
+            )
+        )
+        motionRecordStartClockMs = SystemClock.elapsedRealtime()
+        _recordingElapsedMs.value = 0L
+        _isRecordingMotion.value = true
+
+        motionRecordJob?.cancel()
+        motionRecordJob = viewModelScope.launch {
+            while (_isRecordingMotion.value) {
+                delay(50L)
+                val elapsed = (SystemClock.elapsedRealtime() - motionRecordStartClockMs).coerceAtLeast(0L)
+                val cam = _manualCamera.value ?: startCam
+                val lastT = recordedMotionSamples.lastOrNull()?.timeMs ?: -1L
+                if (elapsed > lastT) {
+                    recordedMotionSamples.add(
+                        CameraKeyframe(
+                            timeMs = elapsed,
+                            lat = cam.lat,
+                            lon = cam.lon,
+                            zoom = cam.zoom,
+                            bearing = cam.bearing,
+                            tiltDegrees = cam.tiltDegrees
+                        )
+                    )
+                }
+                _recordingElapsedMs.value = elapsed
+                if (elapsed >= 600_000L) {
+                    stopMotionRecording()
+                    break
+                }
+            }
+        }
+        _statusToast.value = "লাইভ রেকর্ডিং শুরু! হাত দিয়ে ম্যাপ জুম ও ঘোরান"
+    }
+
+    fun stopMotionRecording() {
+        if (!_isRecordingMotion.value) return
+        _isRecordingMotion.value = false
+        motionRecordJob?.cancel()
+        motionRecordJob = null
+
+        val rawElapsed = (SystemClock.elapsedRealtime() - motionRecordStartClockMs).coerceAtLeast(0L)
+        val endCam = _manualCamera.value ?: renderer.computeCameraAt(_project.value, _currentTimeMs.value)
+        val finalDurationMs = rawElapsed.coerceIn(2_000L, 600_000L)
+
+        val lastT = recordedMotionSamples.lastOrNull()?.timeMs ?: 0L
+        val terminalT = maxOf(lastT + 1L, finalDurationMs)
+        recordedMotionSamples.add(
+            CameraKeyframe(
+                timeMs = terminalT,
+                lat = endCam.lat,
+                lon = endCam.lon,
+                zoom = endCam.zoom,
+                bearing = endCam.bearing,
+                tiltDegrees = endCam.tiltDegrees
+            )
+        )
+
+        val smoothed = MapCanvasRenderer.smoothRecordedKeyframes(recordedMotionSamples.toList())
+        recordedMotionSamples.clear()
+        _recordingElapsedMs.value = 0L
+
+        val current = _project.value
+        val replaceStarter = isStarterDemoProject || current.scenes.isEmpty()
+        val remainingBudget = if (replaceStarter) {
+            3_600_000L
+        } else {
+            (3_600_000L - current.scenes.sumOf { it.durationMs }).coerceAtLeast(0L)
+        }
+        if (remainingBudget < 1_000L) {
+            _manualCamera.value = null
+            _statusToast.value = "সর্বোচ্চ ১ ঘন্টা (60:00) ভিডিও সীমা পূর্ণ হয়েছে"
+            return
+        }
+
+        if (!replaceStarter) {
+            pushUndoSnapshot(current)
+        }
+        isStarterDemoProject = false
+
+        val cappedDur = finalDurationMs.coerceAtMost(remainingBudget)
+        val recordedScene = AnimationScene(
+            sceneType = SceneType.FREEHAND_RECORDING,
+            placeName = "লাইভ রেকর্ডিং (${formatDurationHms(cappedDur)})",
+            subtitle = "Hand Camera • ${smoothed.size} keyframes",
+            lat = endCam.lat,
+            lon = endCam.lon,
+            zoom = endCam.zoom,
+            bearing = endCam.bearing,
+            tiltDegrees = endCam.tiltDegrees,
+            durationMs = cappedDur,
+            transitionMs = minOf(1_200L, cappedDur),
+            showPlaceLabel = false,
+            showLocationPin = false,
+            accentColorHex = current.mapStyle.accentHex,
+            cameraKeyframes = smoothed
+        )
+
+        val newScenes = if (replaceStarter) listOf(recordedScene) else current.scenes + recordedScene
+        val newTitle = if (replaceStarter) recordedScene.placeName else current.title
+        _project.value = current.copy(
+            title = newTitle,
+            scenes = newScenes,
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        _manualCamera.value = null
+        _selectedSceneId.value = recordedScene.id
+        val startMs = if (replaceStarter) 0L else _project.value.sceneStartTimeMs(newScenes.lastIndex)
+        _currentTimeMs.value = startMs
+        _recordedReadyClipId.value = recordedScene.id
+        soundEffectsEngine.updateProject(_project.value)
+        persistCurrentProject()
+        startPlayback()
+        _statusToast.value = "লাইভ রেকর্ডিং তৈরি! প্লে হচ্ছে — Export MP4 দিয়ে ডাউনলোড করুন"
+    }
+
+    fun cancelMotionRecording() {
+        if (!_isRecordingMotion.value) return
+        _isRecordingMotion.value = false
+        motionRecordJob?.cancel()
+        motionRecordJob = null
+        recordedMotionSamples.clear()
+        _recordingElapsedMs.value = 0L
+        _manualCamera.value = null
+        _statusToast.value = "লাইভ রেকর্ডিং বাতিল করা হয়েছে"
+    }
+
+    fun isolateRecordedClip(clipId: String) {
+        val current = _project.value
+        val target = current.scenes.firstOrNull { it.id == clipId } ?: return
+        pausePlayback()
+        pushUndoSnapshot(current)
+        _manualCamera.value = null
+        _project.value = current.copy(
+            title = target.placeName,
+            scenes = listOf(target),
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        _selectedSceneId.value = target.id
+        _currentTimeMs.value = 0L
+        soundEffectsEngine.updateProject(_project.value)
+        persistCurrentProject()
+        startPlayback()
+        _statusToast.value = "এখন শুধু এই লাইভ রেকর্ডিংটি Export MP4 করলে ডাউনলোড হবে"
+    }
+
+    fun dismissRecordedReadyBanner() {
+        _recordedReadyClipId.value = null
     }
 
     fun resetManualCamera() {
@@ -1606,6 +1813,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         super.onCleared()
         voiceoverStopSignal = true
         voiceoverRecordJob?.cancel()
+        motionRecordJob?.cancel()
         audioEngine.stopAndRelease()
         soundEffectsEngine.stopAndRelease()
         locationTracker.stopTracking()

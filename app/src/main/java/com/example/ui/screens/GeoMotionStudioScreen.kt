@@ -36,10 +36,12 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
@@ -75,6 +77,7 @@ import com.example.engine.AdaptivePreferenceEngine
 import com.example.model.AspectRatioPreset
 import com.example.model.DragOverlayTarget
 import com.example.model.ExportResolution
+import com.example.model.formatDurationHms
 import com.example.ui.components.AiBrainPanel
 import com.example.ui.components.AudioSyncPanel
 import com.example.ui.components.ExportOptionsDialog
@@ -136,6 +139,9 @@ fun GeoMotionStudioScreen(
     val imageExportState by viewModel.imageExportState.collectAsStateWithLifecycle()
     val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
+    val isRecordingMotion by viewModel.isRecordingMotion.collectAsStateWithLifecycle()
+    val recordingElapsedMs by viewModel.recordingElapsedMs.collectAsStateWithLifecycle()
+    val recordedReadyClipId by viewModel.recordedReadyClipId.collectAsStateWithLifecycle()
 
     val isGpsTracking by viewModel.locationTracker.isTracking.collectAsStateWithLifecycle()
     val gpsStatus by viewModel.locationTracker.status.collectAsStateWithLifecycle()
@@ -369,6 +375,9 @@ fun GeoMotionStudioScreen(
                                     dragLabelTarget = dragLabelTarget,
                                     canUndo = canUndo,
                                     canRedo = canRedo,
+                                    isRecordingMotion = isRecordingMotion,
+                                    recordingElapsedMs = recordingElapsedMs,
+                                    recordedReadyClipId = recordedReadyClipId,
                                     onUndo = { viewModel.undoLastCommand() },
                                     onRedo = { viewModel.redoLastCommand() },
                                     onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
@@ -382,14 +391,22 @@ fun GeoMotionStudioScreen(
                                     onOverlayDrag = { dx, dy, w, h -> viewModel.onOverlayDrag(dx, dy, w, h) },
                                     onFinishOverlayDrag = { viewModel.finishOverlayDragPersist() },
                                     onResetManualCamera = { viewModel.resetManualCamera() },
-                                    onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
+                                    onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() },
+                                    onStopMotionRecording = { viewModel.stopMotionRecording() },
+                                    onCancelMotionRecording = { viewModel.cancelMotionRecording() },
+                                    onExportRecordedMp4 = { showExportOptions = true },
+                                    onIsolateRecordedClip = { viewModel.isolateRecordedClip(it) },
+                                    onDismissRecordedReady = { viewModel.dismissRecordedReadyBanner() }
                                 )
                             }
                             StudioModeSwitcherBar(
                                 activeTab = activeTab,
                                 isRecordingVoiceover = isRecordingVoiceover,
+                                isRecordingMotion = isRecordingMotion,
+                                recordingElapsedMs = recordingElapsedMs,
                                 onSelectAiMode = { viewModel.selectTab(StudioTab.AI_BRAIN) },
                                 onSelectManualMode = { viewModel.selectTab(StudioTab.TIMELINE) },
+                                onToggleMotionRecording = { viewModel.toggleMotionRecording() },
                                 onSelectVoiceoverMode = { viewModel.selectTab(StudioTab.AUDIO_SYNC) },
                                 onOpen4kPhoto = { showImageExportDialog = true }
                             )
@@ -452,6 +469,9 @@ fun GeoMotionStudioScreen(
                             dragLabelTarget = dragLabelTarget,
                             canUndo = canUndo,
                             canRedo = canRedo,
+                            isRecordingMotion = isRecordingMotion,
+                            recordingElapsedMs = recordingElapsedMs,
+                            recordedReadyClipId = recordedReadyClipId,
                             onUndo = { viewModel.undoLastCommand() },
                             onRedo = { viewModel.redoLastCommand() },
                             onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
@@ -465,14 +485,22 @@ fun GeoMotionStudioScreen(
                             onOverlayDrag = { dx, dy, w, h -> viewModel.onOverlayDrag(dx, dy, w, h) },
                             onFinishOverlayDrag = { viewModel.finishOverlayDragPersist() },
                             onResetManualCamera = { viewModel.resetManualCamera() },
-                            onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
+                            onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() },
+                            onStopMotionRecording = { viewModel.stopMotionRecording() },
+                            onCancelMotionRecording = { viewModel.cancelMotionRecording() },
+                            onExportRecordedMp4 = { showExportOptions = true },
+                            onIsolateRecordedClip = { viewModel.isolateRecordedClip(it) },
+                            onDismissRecordedReady = { viewModel.dismissRecordedReadyBanner() }
                         )
 
                         StudioModeSwitcherBar(
                             activeTab = activeTab,
                             isRecordingVoiceover = isRecordingVoiceover,
+                            isRecordingMotion = isRecordingMotion,
+                            recordingElapsedMs = recordingElapsedMs,
                             onSelectAiMode = { viewModel.selectTab(StudioTab.AI_BRAIN) },
                             onSelectManualMode = { viewModel.selectTab(StudioTab.TIMELINE) },
+                            onToggleMotionRecording = { viewModel.toggleMotionRecording() },
                             onSelectVoiceoverMode = { viewModel.selectTab(StudioTab.AUDIO_SYNC) },
                             onOpen4kPhoto = { showImageExportDialog = true }
                         )
@@ -622,8 +650,11 @@ fun GeoMotionStudioScreen(
 private fun StudioModeSwitcherBar(
     activeTab: StudioTab,
     isRecordingVoiceover: Boolean,
+    isRecordingMotion: Boolean,
+    recordingElapsedMs: Long,
     onSelectAiMode: () -> Unit,
     onSelectManualMode: () -> Unit,
+    onToggleMotionRecording: () -> Unit,
     onSelectVoiceoverMode: () -> Unit,
     onOpen4kPhoto: () -> Unit
 ) {
@@ -635,12 +666,12 @@ private fun StudioModeSwitcherBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val aiSelected = activeTab == StudioTab.AI_BRAIN
-            val manualSelected = activeTab == StudioTab.TIMELINE
+            val aiSelected = activeTab == StudioTab.AI_BRAIN && !isRecordingMotion
+            val manualSelected = activeTab == StudioTab.TIMELINE && !isRecordingMotion
             val voiceSelected = activeTab == StudioTab.AUDIO_SYNC
 
             Surface(
@@ -656,15 +687,15 @@ private fun StudioModeSwitcherBar(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 8.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Psychology,
                         contentDescription = "AI Brain Auto Mode",
                         tint = if (aiSelected) StudioObsidian else TelemetryCyan,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = "AI অটো",
                         style = MaterialTheme.typography.labelMedium,
@@ -689,19 +720,53 @@ private fun StudioModeSwitcherBar(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 8.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Tune,
                         contentDescription = "Manual Effects Studio Mode",
                         tint = if (manualSelected) StudioObsidian else GpsEmerald,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = "ম্যানুয়াল",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (manualSelected) StudioObsidian else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Live Hand-Pan / Zoom Motion Recording Button
+            Surface(
+                color = if (isRecordingMotion) BeatCoral else StudioSurfaceElevated,
+                border = BorderStroke(1.dp, if (isRecordingMotion) BeatCoral else BeatCoral.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clickable { onToggleMotionRecording() }
+                    .testTag("mode_live_record_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isRecordingMotion) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                        contentDescription = if (isRecordingMotion) "Stop live recording" else "Start live motion recording",
+                        tint = if (isRecordingMotion) StudioObsidian else BeatCoral,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (isRecordingMotion) formatDurationHms(recordingElapsedMs) else "লাইভ Rec",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isRecordingMotion) StudioObsidian else BeatCoral,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -720,13 +785,13 @@ private fun StudioModeSwitcherBar(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 10.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.GraphicEq,
                         contentDescription = "Voiceover and Audio",
                         tint = if (voiceSelected || isRecordingVoiceover) StudioObsidian else RouteAmber,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
@@ -742,15 +807,15 @@ private fun StudioModeSwitcherBar(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 10.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.CameraAlt,
                         contentDescription = "4K Location Image Downloader",
                         tint = TelemetryCyan,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(3.dp))
                     Text(
                         text = "4K",
                         style = MaterialTheme.typography.labelMedium,

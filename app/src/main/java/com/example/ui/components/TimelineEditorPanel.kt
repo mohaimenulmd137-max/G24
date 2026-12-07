@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -190,6 +191,7 @@ fun TimelineEditorPanel(
                             SceneType.BLANK_PAUSE -> Icons.Default.VisibilityOff
                             SceneType.TEXT_TITLE_CARD -> Icons.Default.Title
                             SceneType.COUNTRY_HIGHLIGHT -> Icons.Default.Flag
+                            SceneType.FREEHAND_RECORDING -> Icons.Default.Videocam
                             else -> Icons.Default.Place
                         }
                         Icon(

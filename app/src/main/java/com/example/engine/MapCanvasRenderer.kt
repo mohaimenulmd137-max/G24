@@ -22,6 +22,7 @@ import com.example.data.WorldAtlasData
 import com.example.model.ActionSpeed
 import com.example.model.AnimationScene
 import com.example.model.CameraFocusMode
+import com.example.model.CameraKeyframe
 import com.example.model.DayNightMode
 import com.example.model.DragOverlayTarget
 import com.example.model.EasingCurve
@@ -229,13 +230,36 @@ class MapCanvasRenderer(
             return CameraState(23.8103, 90.4125, 2.6f, 0f, 8f, 0, 0f, beatEnergy)
         }
 
+        val sceneProgress = (localTimeMs.toFloat() / active.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+
+        // Direct smooth interpolation along user-recorded freehand camera keyframes
+        if (active.cameraKeyframes.isNotEmpty() &&
+            (active.sceneType == SceneType.FREEHAND_RECORDING || active.cameraKeyframes.size >= 2)
+        ) {
+            val pose = interpolateCameraKeyframes(
+                keyframes = active.cameraKeyframes,
+                localTimeMs = localTimeMs,
+                sceneDurationMs = active.durationMs
+            )
+            val kenBurnsExtra = if (active.kenBurnsDrift) easeInOutCubic(sceneProgress) * 0.45f else 0f
+            val beatZoomKick = if (project.showBeatPulse) beatEnergy * 0.20f else 0f
+            return CameraState(
+                lat = pose.lat.coerceIn(-85.0, 85.0),
+                lon = pose.lon,
+                zoom = (pose.zoom + kenBurnsExtra + beatZoomKick).coerceIn(1.2f, 17.5f),
+                bearing = pose.bearing,
+                tiltDegrees = pose.tiltDegrees.coerceIn(0f, 55f),
+                activeSceneIndex = idx,
+                sceneProgress = sceneProgress,
+                beatEnergy = beatEnergy
+            )
+        }
+
         val prev = if (idx > 0) {
             scenes.subList(0, idx).lastOrNull { it.sceneType != SceneType.BLANK_PAUSE } ?: active
         } else {
             active.copy(zoom = (active.zoom - 3.5f).coerceAtLeast(2.0f), tiltDegrees = 0f)
         }
-
-        val sceneProgress = (localTimeMs.toFloat() / active.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
         val transDur = active.transitionMs.coerceIn(250L, active.durationMs)
         val rawTransT = (localTimeMs.toFloat() / transDur).coerceIn(0f, 1f)
         val actionBaseMs = if (active.actionFullClipTiming) active.durationMs.coerceAtLeast(300L) else transDur
@@ -634,9 +658,10 @@ class MapCanvasRenderer(
             activeScene.sceneType != SceneType.TEXT_TITLE_CARD &&
             activeScene.sceneType != SceneType.COUNTRY_COMPARISON &&
             activeScene.dualMarchUnits.isEmpty() &&
-            activeScene.blocBadgeTitle == null
+            activeScene.blocBadgeTitle == null &&
+            (activeScene.sceneType != SceneType.FREEHAND_RECORDING || activeScene.showPlaceLabel || activeScene.showLocationPin)
 
-        if (primaryPinShown && activeScene != null) {
+        if (primaryPinShown) {
             if (activeScene.impactCraterFire && (sceneIdx == 0 || activeScene.sceneType != SceneType.ROUTE_JOURNEY)) {
                 val impactT = ((cam.sceneProgress - 0.25f) / 0.35f).coerceIn(0f, 1f)
                 if (impactT > 0.01f) {
@@ -4338,6 +4363,168 @@ class MapCanvasRenderer(
                 }
             }
             return result
+        }
+
+        private fun normalizeLonDeg(lon: Double): Double {
+            var res = lon
+            while (res > 180.0) res -= 360.0
+            while (res < -180.0) res += 360.0
+            return res
+        }
+
+        private fun unwrapLonNear(lon: Double, reference: Double): Double {
+            var res = lon
+            while (res - reference > 180.0) res -= 360.0
+            while (res - reference < -180.0) res += 360.0
+            return res
+        }
+
+        private fun catmullRomClamped(p0: Double, p1: Double, p2: Double, p3: Double, u: Double): Double {
+            if (abs(p2 - p1) < 1e-7) return p1
+            val u2 = u * u
+            val u3 = u2 * u
+            val raw = 0.5 * (
+                (2.0 * p1) +
+                    (-p0 + p2) * u +
+                    (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2 +
+                    (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3
+                )
+            val lo = minOf(p1, p2)
+            val hi = maxOf(p1, p2)
+            val margin = (hi - lo) * 0.12
+            return raw.coerceIn(lo - margin, hi + margin)
+        }
+
+        /**
+         * Smooths noisy touch pan/zoom samples with a 5-tap Gaussian filter (preserving start/end
+         * anchors and unwrapping longitudes across +/-180°) and thins stationary hold duplicates.
+         */
+        fun smoothRecordedKeyframes(raw: List<CameraKeyframe>): List<CameraKeyframe> {
+            if (raw.isEmpty()) return emptyList()
+            val sorted = raw.sortedBy { it.timeMs }
+            val t0 = sorted.first().timeMs
+            val normalized = sorted.map { it.copy(timeMs = (it.timeMs - t0).coerceAtLeast(0L)) }
+            if (normalized.size <= 2) return normalized
+
+            val unwrappedLons = DoubleArray(normalized.size)
+            unwrappedLons[0] = normalizeLonDeg(normalized[0].lon)
+            for (i in 1 until normalized.size) {
+                unwrappedLons[i] = unwrapLonNear(normalized[i].lon, unwrappedLons[i - 1])
+            }
+
+            val weights = doubleArrayOf(0.10, 0.22, 0.36, 0.22, 0.10)
+            val smoothed = normalized.mapIndexed { idx, kf ->
+                if (idx == 0 || idx == normalized.lastIndex) {
+                    kf.copy(lon = normalizeLonDeg(kf.lon))
+                } else {
+                    var latSum = 0.0
+                    var lonSum = 0.0
+                    var zoomSum = 0.0
+                    var tiltSum = 0.0
+                    var wSum = 0.0
+                    for (offset in -2..2) {
+                        val sIdx = (idx + offset).coerceIn(0, normalized.lastIndex)
+                        val w = weights[offset + 2]
+                        val s = normalized[sIdx]
+                        latSum += s.lat * w
+                        lonSum += unwrappedLons[sIdx] * w
+                        zoomSum += s.zoom.toDouble() * w
+                        tiltSum += s.tiltDegrees.toDouble() * w
+                        wSum += w
+                    }
+                    kf.copy(
+                        lat = (latSum / wSum).coerceIn(-85.0, 85.0),
+                        lon = normalizeLonDeg(lonSum / wSum),
+                        zoom = (zoomSum / wSum).toFloat().coerceIn(1.2f, 17.5f),
+                        tiltDegrees = (tiltSum / wSum).toFloat().coerceIn(0f, 55f)
+                    )
+                }
+            }
+
+            // Keep stationary start/end boundaries, thin dense redundant hold samples
+            val compacted = ArrayList<CameraKeyframe>(smoothed.size)
+            compacted.add(smoothed.first())
+            for (i in 1 until smoothed.lastIndex) {
+                val prev = compacted.last()
+                val cur = smoothed[i]
+                val next = smoothed[i + 1]
+                val dLat = abs(cur.lat - prev.lat)
+                val dLon = abs(unwrapLonNear(cur.lon, prev.lon) - prev.lon)
+                val dZoom = abs(cur.zoom - prev.zoom)
+                val nextMoving = abs(next.lat - cur.lat) > 0.0005 ||
+                    abs(unwrapLonNear(next.lon, cur.lon) - cur.lon) > 0.0005 ||
+                    abs(next.zoom - cur.zoom) > 0.015f
+                val elapsed = cur.timeMs - prev.timeMs
+                if (dLat > 0.0005 || dLon > 0.0005 || dZoom > 0.015f || nextMoving || elapsed >= 400L) {
+                    compacted.add(cur)
+                }
+            }
+            compacted.add(smoothed.last())
+            return compacted
+        }
+
+        fun interpolateCameraKeyframes(
+            keyframes: List<CameraKeyframe>,
+            localTimeMs: Long,
+            sceneDurationMs: Long
+        ): CameraKeyframe {
+            if (keyframes.isEmpty()) {
+                return CameraKeyframe(0L, 23.8103, 90.4125, 6f)
+            }
+            if (keyframes.size == 1) {
+                return keyframes.first()
+            }
+            val firstT = keyframes.first().timeMs
+            val lastT = keyframes.last().timeMs
+            val spanT = (lastT - firstT).coerceAtLeast(1L)
+            val progress = (localTimeMs.toDouble() / sceneDurationMs.coerceAtLeast(1L)).coerceIn(0.0, 1.0)
+            val targetT = firstT + progress * spanT
+
+            var segIdx = 0
+            var low = 0
+            var high = keyframes.lastIndex
+            while (low <= high) {
+                val mid = (low + high) ushr 1
+                if (keyframes[mid].timeMs <= targetT) {
+                    segIdx = mid
+                    low = mid + 1
+                } else {
+                    high = mid - 1
+                }
+            }
+            if (segIdx >= keyframes.lastIndex) return keyframes.last()
+
+            val k0 = keyframes[(segIdx - 1).coerceAtLeast(0)]
+            val k1 = keyframes[segIdx]
+            val k2 = keyframes[(segIdx + 1).coerceAtMost(keyframes.lastIndex)]
+            val k3 = keyframes[(segIdx + 2).coerceAtMost(keyframes.lastIndex)]
+
+            val dt = (k2.timeMs - k1.timeMs).toDouble().coerceAtLeast(1.0)
+            val u = ((targetT - k1.timeMs) / dt).coerceIn(0.0, 1.0)
+
+            val lon1 = normalizeLonDeg(k1.lon)
+            val lon0 = unwrapLonNear(k0.lon, lon1)
+            val lon2 = unwrapLonNear(k2.lon, lon1)
+            val lon3 = unwrapLonNear(k3.lon, lon2)
+
+            val b1 = k1.bearing.toDouble()
+            val b0 = unwrapLonNear(k0.bearing.toDouble(), b1)
+            val b2 = unwrapLonNear(k2.bearing.toDouble(), b1)
+            val b3 = unwrapLonNear(k3.bearing.toDouble(), b2)
+
+            return CameraKeyframe(
+                timeMs = targetT.toLong(),
+                lat = catmullRomClamped(k0.lat, k1.lat, k2.lat, k3.lat, u).coerceIn(-85.0, 85.0),
+                lon = normalizeLonDeg(catmullRomClamped(lon0, lon1, lon2, lon3, u)),
+                zoom = catmullRomClamped(
+                    k0.zoom.toDouble(), k1.zoom.toDouble(), k2.zoom.toDouble(), k3.zoom.toDouble(), u
+                ).toFloat().coerceIn(1.2f, 17.5f),
+                bearing = catmullRomClamped(b0, b1, b2, b3, u).toFloat(),
+                tiltDegrees = catmullRomClamped(
+                    k0.tiltDegrees.toDouble(), k1.tiltDegrees.toDouble(),
+                    k2.tiltDegrees.toDouble(), k3.tiltDegrees.toDouble(), u
+                ).toFloat().coerceIn(0f, 55f)
+            )
         }
     }
 }

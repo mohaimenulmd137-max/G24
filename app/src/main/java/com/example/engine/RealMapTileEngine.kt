@@ -110,6 +110,7 @@ class RealMapTileEngine(context: Context) {
         // Collect key timeline timestamps (scene starts/mids/ends + uniform samples across pans)
         val sampleTimes = linkedSetOf<Long>()
         var accMs = 0L
+        var hasFreehand = false
         project.scenes.forEach { scene ->
             if (scene.sceneType != SceneType.BLANK_PAUSE) {
                 sampleTimes.add(accMs)
@@ -117,10 +118,29 @@ class RealMapTileEngine(context: Context) {
                 sampleTimes.add(accMs + (scene.transitionMs * 2L / 3L))
                 sampleTimes.add(accMs + (scene.durationMs / 2L))
                 sampleTimes.add((accMs + scene.durationMs - 80L).coerceAtLeast(accMs))
+
+                if (scene.cameraKeyframes.isNotEmpty()) {
+                    hasFreehand = true
+                    val kfMax = scene.cameraKeyframes.last().timeMs.coerceAtLeast(1L)
+                    val freehandSteps = (scene.durationMs / 260L).toInt().coerceIn(6, 160)
+                    for (s in 0..freehandSteps) {
+                        sampleTimes.add(accMs + (s.toLong() * scene.durationMs) / freehandSteps)
+                    }
+                    // Also capture explicit keyframe peaks if fewer than 100
+                    val stride = (scene.cameraKeyframes.size / 60).coerceAtLeast(1)
+                    for (kIdx in scene.cameraKeyframes.indices step stride) {
+                        val mapped = ((scene.cameraKeyframes[kIdx].timeMs.toDouble() / kfMax) * scene.durationMs).toLong()
+                        sampleTimes.add((accMs + mapped).coerceIn(accMs, accMs + scene.durationMs))
+                    }
+                }
             }
             accMs += scene.durationMs
         }
-        val stepCount = (totalMs / 400L).toInt().coerceIn(12, 80)
+        val stepCount = if (hasFreehand) {
+            (totalMs / 320L).toInt().coerceIn(12, 180)
+        } else {
+            (totalMs / 400L).toInt().coerceIn(12, 80)
+        }
         for (i in 0..stepCount) {
             sampleTimes.add((i.toLong() * totalMs) / stepCount)
         }

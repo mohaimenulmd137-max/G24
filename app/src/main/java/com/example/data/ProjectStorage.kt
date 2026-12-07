@@ -6,6 +6,7 @@ import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.AudioTrackInfo
 import com.example.model.CameraFocusMode
+import com.example.model.CameraKeyframe
 import com.example.model.DayNightMode
 import com.example.model.EasingCurve
 import com.example.model.GpsPoint
@@ -256,6 +257,20 @@ class ProjectStorage(private val context: Context) {
                 put("weatherEffect", s.weatherEffect.name)
                 put("dayNightMode", s.dayNightMode.name)
                 put("labelFont", s.labelFont.name)
+                if (s.cameraKeyframes.isNotEmpty()) {
+                    val kfArr = JSONArray()
+                    s.cameraKeyframes.forEach { kf ->
+                        kfArr.put(JSONObject().apply {
+                            put("t", kf.timeMs)
+                            put("lat", kf.lat)
+                            put("lon", kf.lon)
+                            put("z", kf.zoom.toDouble())
+                            put("b", kf.bearing.toDouble())
+                            put("tilt", kf.tiltDegrees.toDouble())
+                        })
+                    }
+                    put("cameraKeyframes", kfArr)
+                }
             })
         }
         put("scenes", scArr)
@@ -505,7 +520,20 @@ class ProjectStorage(private val context: Context) {
                     }.getOrDefault(DayNightMode.OFF),
                     labelFont = runCatching {
                         MapLabelFont.valueOf(s.optString("labelFont", MapLabelFont.DEFAULT_SANS.name))
-                    }.getOrDefault(MapLabelFont.DEFAULT_SANS)
+                    }.getOrDefault(MapLabelFont.DEFAULT_SANS),
+                    cameraKeyframes = (s.optJSONArray("cameraKeyframes") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).mapNotNull { idx ->
+                            val kf = arr.optJSONObject(idx) ?: return@mapNotNull null
+                            CameraKeyframe(
+                                timeMs = kf.optLong("t", 0L).coerceAtLeast(0L),
+                                lat = kf.optDouble("lat", 0.0).coerceIn(-85.0, 85.0),
+                                lon = kf.optDouble("lon", 0.0).coerceIn(-180.0, 180.0),
+                                zoom = kf.optDouble("z", 6.0).toFloat().coerceIn(1.2f, 17.5f),
+                                bearing = kf.optDouble("b", 0.0).toFloat(),
+                                tiltDegrees = kf.optDouble("tilt", 24.0).toFloat().coerceIn(0f, 55f)
+                            )
+                        }
+                    }
                 )
             )
         }
