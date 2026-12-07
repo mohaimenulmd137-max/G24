@@ -1056,4 +1056,47 @@ class InAppDecisionEngineTest {
         ).project.scenes.last()
         assertEquals(VehicleType.SUBMARINE, subUnder.vehicleType)
     }
+
+    @Test
+    fun educationalTradeCoastalNarrationAndVoiceRankingWork() {
+        val redSeaPrompt = "লোহিত সাগরের উপকূল ঘেঁষে গড়ে ওঠা এই অঞ্চল ছিল পূর্ব ও পশ্চিমের বাণিজ্য পথের এক গুরুত্বপূর্ণ সংযোগস্থল"
+        val redSeaRes = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = redSeaPrompt,
+            currentProject = VideoProject()
+        )
+        val redSeaScenes = redSeaRes.project.scenes
+        assertTrue("Expected multi-stop Red Sea trade corridor >= 3 stops, got ${redSeaScenes.size}", redSeaScenes.size >= 3)
+        assertTrue("Expected Red Sea in corridor stops", redSeaScenes.any { it.placeName == "Red Sea" })
+        val redSeaLast = redSeaScenes.last()
+        assertEquals(VehicleType.SHIP, redSeaLast.vehicleType)
+        assertEquals(TrailLineStyle.FLOW_ARROW, redSeaLast.trailLineStyle)
+        assertEquals(TrailDirection.ROUND_TRIP, redSeaLast.trailDirection)
+        assertTrue(redSeaLast.kenBurnsDrift)
+        assertFalse(redSeaLast.lowerThirdText.isNullOrBlank())
+
+        val silkRoadRes = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "রেশম পথের বাণিজ্য রুট দেখাও চীন থেকে ভেনিস",
+            currentProject = VideoProject()
+        ).project.scenes
+        assertTrue("Expected Silk Road corridor >= 3 stops", silkRoadRes.size >= 3)
+        assertTrue(silkRoadRes.any { it.placeName == "Samarkand" || it.placeName == "Istanbul" || it.placeName == "Venice" })
+        assertEquals(TrailLineStyle.FLOW_ARROW, silkRoadRes.last().trailLineStyle)
+
+        val bayOfBengalRes = InAppDecisionEngine.analyzeAndBuildProject(
+            rawPrompt = "বঙ্গোপসাগরের উপকূল হয়ে চট্টগ্রাম থেকে মালাক্কা প্রণালী বাণিজ্য পথ দেখাও",
+            currentProject = VideoProject()
+        ).project.scenes
+        assertTrue("Expected Bay of Bengal maritime stops", bayOfBengalRes.any { it.placeName == "Bay of Bengal" || it.placeName == "Chattogram" })
+        assertEquals(VehicleType.SHIP, bayOfBengalRes.last().vehicleType)
+        assertEquals(TrailLineStyle.FLOW_ARROW, bayOfBengalRes.last().trailLineStyle)
+
+        val bestTranscript = InAppDecisionEngine.chooseBestVoiceTranscript(
+            candidates = listOf(
+                "লোহিত সাগর উপকূলে বসবাস",
+                redSeaPrompt,
+                "বাণিজ্য পথ"
+            )
+        )
+        assertEquals(redSeaPrompt, bestTranscript)
+    }
 }

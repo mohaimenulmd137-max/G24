@@ -60,7 +60,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.engine.MapCanvasRenderer
+import com.example.model.DragOverlayTarget
 import com.example.model.VideoProject
+import com.example.model.collectAvailableDragTargets
 import com.example.model.formatDurationHms
 import com.example.ui.theme.BeatCoral
 import com.example.ui.theme.RouteAmber
@@ -69,7 +71,6 @@ import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.TelemetryCyan
-import com.example.viewmodel.DragLabelTarget
 import com.example.viewmodel.PreviewInteractionMode
 
 @Composable
@@ -81,9 +82,10 @@ fun MapPreviewViewport(
     isPlaying: Boolean,
     manualCamera: MapCanvasRenderer.CameraState?,
     previewInteractionMode: PreviewInteractionMode,
-    dragLabelTarget: DragLabelTarget,
+    dragLabelTarget: DragOverlayTarget,
     onSetInteractionMode: (PreviewInteractionMode) -> Unit,
-    onSetDragTarget: (DragLabelTarget) -> Unit,
+    onSetDragTarget: (DragOverlayTarget) -> Unit,
+    onDragTargetPick: (x: Float, y: Float) -> Unit,
     onTogglePlayPause: () -> Unit,
     onRestart: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -159,6 +161,9 @@ fun MapPreviewViewport(
                             }
                             PreviewInteractionMode.DRAG_LABEL -> {
                                 detectDragGestures(
+                                    onDragStart = { startOffset ->
+                                        onDragTargetPick(startOffset.x, startOffset.y)
+                                    },
                                     onDragEnd = { onFinishOverlayDrag() },
                                     onDragCancel = { onFinishOverlayDrag() },
                                     onDrag = { change, dragAmount ->
@@ -186,7 +191,9 @@ fun MapPreviewViewport(
                             project = project,
                             timeMs = currentTimeMs,
                             manualCameraOverride = manualCamera,
-                            isExportMode = false
+                            isExportMode = false,
+                            activeDragTarget = dragLabelTarget,
+                            showDragSelectionHighlight = previewInteractionMode == PreviewInteractionMode.DRAG_LABEL
                         )
                     }
                 }
@@ -279,7 +286,13 @@ fun MapPreviewViewport(
                 )
             }
             if (previewInteractionMode == PreviewInteractionMode.DRAG_LABEL) {
-                DragLabelTarget.entries.forEach { t ->
+                val activeScene = renderer.findSceneAt(project, currentTimeMs).second
+                val targets = collectAvailableDragTargets(
+                    scene = activeScene,
+                    showCoordinatesHud = project.showCoordinatesHud,
+                    showCompass = project.showCompass
+                )
+                targets.forEach { t ->
                     FilterChip(
                         selected = dragLabelTarget == t,
                         onClick = { onSetDragTarget(t) },

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderCopy
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -69,11 +71,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.engine.AdaptivePreferenceEngine
 import com.example.model.AspectRatioPreset
+import com.example.model.DragOverlayTarget
 import com.example.model.ExportResolution
 import com.example.ui.components.AiBrainPanel
 import com.example.ui.components.AudioSyncPanel
 import com.example.ui.components.ExportOptionsDialog
 import com.example.ui.components.ExportProgressDialog
+import com.example.ui.components.ImageExportOptionsDialog
+import com.example.ui.components.ImageExportProgressDialog
 import com.example.ui.components.LiveGpsPanel
 import com.example.ui.components.MapPreviewViewport
 import com.example.ui.components.PlaceSearchSheet
@@ -81,6 +86,9 @@ import com.example.ui.components.ProjectsSheet
 import com.example.ui.components.QuickLocationSearchBar
 import com.example.ui.components.TeachPlaceDialog
 import com.example.ui.components.TimelineEditorPanel
+import com.example.ui.theme.BeatCoral
+import com.example.ui.theme.GpsEmerald
+import com.example.ui.theme.RouteAmber
 import com.example.ui.theme.StrokeSubtle
 import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.StudioSurface
@@ -121,6 +129,9 @@ fun GeoMotionStudioScreen(
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
     val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
     val isSnappingRoad by viewModel.isSnappingRoad.collectAsStateWithLifecycle()
+    val isRecordingVoiceover by viewModel.isRecordingVoiceover.collectAsStateWithLifecycle()
+    val voiceoverElapsedSec by viewModel.voiceoverElapsedSec.collectAsStateWithLifecycle()
+    val imageExportState by viewModel.imageExportState.collectAsStateWithLifecycle()
 
     val isGpsTracking by viewModel.locationTracker.isTracking.collectAsStateWithLifecycle()
     val gpsStatus by viewModel.locationTracker.status.collectAsStateWithLifecycle()
@@ -130,9 +141,11 @@ fun GeoMotionStudioScreen(
     var placePickerPurpose by remember { mutableStateOf<PlacePickerPurpose?>(null) }
     var showProjectsSheet by remember { mutableStateOf(false) }
     var showExportOptions by remember { mutableStateOf(false) }
+    var showImageExportDialog by remember { mutableStateOf(false) }
     var showTeachDialog by remember { mutableStateOf(false) }
     var pendingExportConfig by remember { mutableStateOf<Pair<Int, ExportResolution>?>(null) }
     var isListeningVoice by remember { mutableStateOf(false) }
+    var pendingMicForVoiceover by remember { mutableStateOf(false) }
 
     BackHandler(enabled = activeTab != StudioTab.AI_BRAIN) {
         viewModel.selectTab(StudioTab.AI_BRAIN)
@@ -231,8 +244,13 @@ fun GeoMotionStudioScreen(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startVoiceRecognition()
-        else scope.launch { snackbarHostState.showSnackbar("Microphone permission is required for voice commands.") }
+        val forVoiceover = pendingMicForVoiceover
+        pendingMicForVoiceover = false
+        if (granted) {
+            if (forVoiceover) viewModel.toggleVoiceoverRecording() else startVoiceRecognition()
+        } else {
+            scope.launch { snackbarHostState.showSnackbar("Microphone permission is required for voice & voiceover.") }
+        }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -274,6 +292,7 @@ fun GeoMotionStudioScreen(
                 },
                 onOpenProjects = { showProjectsSheet = true },
                 onCleanReset = { viewModel.resetCleanNewProject() },
+                onOpenImageExport = { showImageExportDialog = true },
                 onExportClick = { showExportOptions = true }
             )
         },
@@ -329,30 +348,43 @@ fun GeoMotionStudioScreen(
 
                 if (isWide) {
                     Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        Box(
-                            modifier = Modifier.weight(1.1f).fillMaxHeight(),
-                            contentAlignment = Alignment.Center
+                        Column(
+                            modifier = Modifier.weight(1.1f).fillMaxHeight()
                         ) {
-                            MapPreviewViewport(
-                                project = project,
-                                renderer = viewModel.renderer,
-                                tileVersion = tileVersion,
-                                currentTimeMs = currentTimeMs,
-                                isPlaying = isPlaying,
-                                manualCamera = manualCamera,
-                                previewInteractionMode = previewInteractionMode,
-                                dragLabelTarget = dragLabelTarget,
-                                onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
-                                onSetDragTarget = { viewModel.setDragLabelTarget(it) },
-                                onTogglePlayPause = { viewModel.togglePlayPause() },
-                                onRestart = { viewModel.seekTo(0L); viewModel.startPlayback() },
-                                onSeekTo = { viewModel.seekTo(it) },
-                                onPanZoom = { dx, dy, zoom, w, h -> viewModel.panAndZoomCamera(dx, dy, zoom, w, h) },
-                                onMapTap = { x, y, w, h -> viewModel.onMapTapAt(x, y, w, h) },
-                                onOverlayDrag = { dx, dy, w, h -> viewModel.onOverlayDrag(dx, dy, w, h) },
-                                onFinishOverlayDrag = { viewModel.finishOverlayDragPersist() },
-                                onResetManualCamera = { viewModel.resetManualCamera() },
-                                onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
+                            Box(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                MapPreviewViewport(
+                                    project = project,
+                                    renderer = viewModel.renderer,
+                                    tileVersion = tileVersion,
+                                    currentTimeMs = currentTimeMs,
+                                    isPlaying = isPlaying,
+                                    manualCamera = manualCamera,
+                                    previewInteractionMode = previewInteractionMode,
+                                    dragLabelTarget = dragLabelTarget,
+                                    onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
+                                    onSetDragTarget = { viewModel.setDragLabelTarget(it) },
+                                    onDragTargetPick = { x, y -> viewModel.selectDragTargetAt(x, y) },
+                                    onTogglePlayPause = { viewModel.togglePlayPause() },
+                                    onRestart = { viewModel.seekTo(0L); viewModel.startPlayback() },
+                                    onSeekTo = { viewModel.seekTo(it) },
+                                    onPanZoom = { dx, dy, zoom, w, h -> viewModel.panAndZoomCamera(dx, dy, zoom, w, h) },
+                                    onMapTap = { x, y, w, h -> viewModel.onMapTapAt(x, y, w, h) },
+                                    onOverlayDrag = { dx, dy, w, h -> viewModel.onOverlayDrag(dx, dy, w, h) },
+                                    onFinishOverlayDrag = { viewModel.finishOverlayDragPersist() },
+                                    onResetManualCamera = { viewModel.resetManualCamera() },
+                                    onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
+                                )
+                            }
+                            StudioModeSwitcherBar(
+                                activeTab = activeTab,
+                                isRecordingVoiceover = isRecordingVoiceover,
+                                onSelectAiMode = { viewModel.selectTab(StudioTab.AI_BRAIN) },
+                                onSelectManualMode = { viewModel.selectTab(StudioTab.TIMELINE) },
+                                onSelectVoiceoverMode = { viewModel.selectTab(StudioTab.AUDIO_SYNC) },
+                                onOpen4kPhoto = { showImageExportDialog = true }
                             )
                         }
                         Box(modifier = Modifier.weight(0.9f).fillMaxHeight()) {
@@ -361,6 +393,8 @@ fun GeoMotionStudioScreen(
                                 viewModel = viewModel,
                                 promptText = promptText,
                                 isListeningVoice = isListeningVoice,
+                                isRecordingVoiceover = isRecordingVoiceover,
+                                voiceoverElapsedSec = voiceoverElapsedSec,
                                 stepByStepMode = stepByStepMode,
                                 project = project,
                                 decisionReport = decisionReport,
@@ -376,8 +410,14 @@ fun GeoMotionStudioScreen(
                                 gpsPoints = gpsPoints,
                                 gpsDistanceKm = gpsDistanceKm,
                                 onVoiceClick = {
+                                    pendingMicForVoiceover = false
                                     val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                                     if (hasMic) startVoiceRecognition() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                onToggleVoiceoverClick = {
+                                    pendingMicForVoiceover = true
+                                    val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic) viewModel.toggleVoiceoverRecording() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 },
                                 onUploadAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                                 onOpenPlacePicker = { purpose -> placePickerPurpose = purpose },
@@ -405,6 +445,7 @@ fun GeoMotionStudioScreen(
                             dragLabelTarget = dragLabelTarget,
                             onSetInteractionMode = { viewModel.setPreviewInteractionMode(it) },
                             onSetDragTarget = { viewModel.setDragLabelTarget(it) },
+                            onDragTargetPick = { x, y -> viewModel.selectDragTargetAt(x, y) },
                             onTogglePlayPause = { viewModel.togglePlayPause() },
                             onRestart = { viewModel.seekTo(0L); viewModel.startPlayback() },
                             onSeekTo = { viewModel.seekTo(it) },
@@ -416,12 +457,23 @@ fun GeoMotionStudioScreen(
                             onPinCurrentSpot = { viewModel.dropPinAtCurrentManualCamera() }
                         )
 
+                        StudioModeSwitcherBar(
+                            activeTab = activeTab,
+                            isRecordingVoiceover = isRecordingVoiceover,
+                            onSelectAiMode = { viewModel.selectTab(StudioTab.AI_BRAIN) },
+                            onSelectManualMode = { viewModel.selectTab(StudioTab.TIMELINE) },
+                            onSelectVoiceoverMode = { viewModel.selectTab(StudioTab.AUDIO_SYNC) },
+                            onOpen4kPhoto = { showImageExportDialog = true }
+                        )
+
                         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                             ActiveTabContent(
                                 activeTab = activeTab,
                                 viewModel = viewModel,
                                 promptText = promptText,
                                 isListeningVoice = isListeningVoice,
+                                isRecordingVoiceover = isRecordingVoiceover,
+                                voiceoverElapsedSec = voiceoverElapsedSec,
                                 stepByStepMode = stepByStepMode,
                                 project = project,
                                 decisionReport = decisionReport,
@@ -437,8 +489,14 @@ fun GeoMotionStudioScreen(
                                 gpsPoints = gpsPoints,
                                 gpsDistanceKm = gpsDistanceKm,
                                 onVoiceClick = {
+                                    pendingMicForVoiceover = false
                                     val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                                     if (hasMic) startVoiceRecognition() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                onToggleVoiceoverClick = {
+                                    pendingMicForVoiceover = true
+                                    val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic) viewModel.toggleVoiceoverRecording() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 },
                                 onUploadAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                                 onOpenPlacePicker = { purpose -> placePickerPurpose = purpose },
@@ -530,6 +588,157 @@ fun GeoMotionStudioScreen(
         onCancelExport = { viewModel.cancelExport() },
         onDismiss = { viewModel.dismissExportDialog() }
     )
+
+    if (showImageExportDialog) {
+        val selPlace = project.scenes.firstOrNull { it.id == selectedSceneId }?.placeName
+        ImageExportOptionsDialog(
+            project = project,
+            selectedScenePlace = selPlace,
+            manualCamera = manualCamera,
+            extraPlaces = adaptiveMemory.learnedPlaces,
+            onDismiss = { showImageExportDialog = false },
+            onExportImage = { request -> viewModel.exportLocationImage(request) }
+        )
+    }
+
+    ImageExportProgressDialog(
+        state = imageExportState,
+        onDismiss = { viewModel.dismissImageExportDialog() }
+    )
+}
+
+@Composable
+private fun StudioModeSwitcherBar(
+    activeTab: StudioTab,
+    isRecordingVoiceover: Boolean,
+    onSelectAiMode: () -> Unit,
+    onSelectManualMode: () -> Unit,
+    onSelectVoiceoverMode: () -> Unit,
+    onOpen4kPhoto: () -> Unit
+) {
+    Surface(
+        color = StudioSurface,
+        border = BorderStroke(1.dp, StrokeSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val aiSelected = activeTab == StudioTab.AI_BRAIN
+            val manualSelected = activeTab == StudioTab.TIMELINE
+            val voiceSelected = activeTab == StudioTab.AUDIO_SYNC
+
+            Surface(
+                color = if (aiSelected) TelemetryCyan else StudioSurfaceElevated,
+                border = BorderStroke(1.dp, if (aiSelected) TelemetryCyan else StrokeSubtle),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clickable { onSelectAiMode() }
+                    .testTag("mode_ai_brain_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Psychology,
+                        contentDescription = "AI Brain Auto Mode",
+                        tint = if (aiSelected) StudioObsidian else TelemetryCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "AI Brain (অটো)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (aiSelected) StudioObsidian else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            Surface(
+                color = if (manualSelected) GpsEmerald else StudioSurfaceElevated,
+                border = BorderStroke(1.dp, if (manualSelected) GpsEmerald else StrokeSubtle),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clickable { onSelectManualMode() }
+                    .testTag("mode_manual_studio_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Manual Effects Studio Mode",
+                        tint = if (manualSelected) StudioObsidian else GpsEmerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Manual (ম্যানুয়াল)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (manualSelected) StudioObsidian else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            Surface(
+                color = if (isRecordingVoiceover) BeatCoral else if (voiceSelected) RouteAmber else StudioSurfaceElevated,
+                border = BorderStroke(1.dp, if (voiceSelected || isRecordingVoiceover) RouteAmber else StrokeSubtle),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .clickable { onSelectVoiceoverMode() }
+                    .testTag("mode_voiceover_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.GraphicEq,
+                        contentDescription = "Voiceover and Audio",
+                        tint = if (voiceSelected || isRecordingVoiceover) StudioObsidian else RouteAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Surface(
+                color = StudioSurfaceElevated,
+                border = BorderStroke(1.dp, TelemetryCyan.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .clickable { onOpen4kPhoto() }
+                    .testTag("mode_4k_image_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CameraAlt,
+                        contentDescription = "4K Location Image Downloader",
+                        tint = TelemetryCyan,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("4K", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -539,6 +748,7 @@ private fun StudioTopBar(
     onCycleAspectRatio: () -> Unit,
     onOpenProjects: () -> Unit,
     onCleanReset: () -> Unit,
+    onOpenImageExport: () -> Unit,
     onExportClick: () -> Unit
 ) {
     Surface(
@@ -582,6 +792,17 @@ private fun StudioTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                IconButton(
+                    onClick = onOpenImageExport,
+                    modifier = Modifier.size(48.dp).testTag("open_image_export_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CameraAlt,
+                        contentDescription = "Download 4K location image",
+                        tint = TelemetryCyan
+                    )
+                }
+
                 IconButton(
                     onClick = onCleanReset,
                     modifier = Modifier.size(48.dp).testTag("clean_reset_button")
@@ -644,6 +865,8 @@ private fun ActiveTabContent(
     viewModel: GeoMotionViewModel,
     promptText: String,
     isListeningVoice: Boolean,
+    isRecordingVoiceover: Boolean,
+    voiceoverElapsedSec: Int,
     stepByStepMode: Boolean,
     project: com.example.model.VideoProject,
     decisionReport: com.example.model.DecisionReport?,
@@ -652,13 +875,14 @@ private fun ActiveTabContent(
     audioBusy: Boolean,
     selectedSceneId: String?,
     previewInteractionMode: com.example.viewmodel.PreviewInteractionMode,
-    dragLabelTarget: com.example.viewmodel.DragLabelTarget,
+    dragLabelTarget: DragOverlayTarget,
     isSnappingRoad: Boolean,
     isGpsTracking: Boolean,
     gpsStatus: com.example.engine.LocationTracker.TrackingStatus,
     gpsPoints: List<com.example.model.GpsPoint>,
     gpsDistanceKm: Double,
     onVoiceClick: () -> Unit,
+    onToggleVoiceoverClick: () -> Unit,
     onUploadAudio: () -> Unit,
     onOpenPlacePicker: (PlacePickerPurpose) -> Unit,
     onOpenTeachDialog: () -> Unit,
@@ -700,7 +924,10 @@ private fun ActiveTabContent(
             onRemoveAudio = { viewModel.removeAudio() },
             onToggleMasterSfx = { viewModel.toggleMasterSfx() },
             onSetMasterSfxVolume = { viewModel.setMasterSfxVolume(it) },
-            onSetMusicVolume = { viewModel.setMusicVolume(it) }
+            onSetMusicVolume = { viewModel.setMusicVolume(it) },
+            isRecordingVoiceover = isRecordingVoiceover,
+            voiceoverElapsedSec = voiceoverElapsedSec,
+            onToggleVoiceoverRecording = onToggleVoiceoverClick
         )
         StudioTab.TIMELINE -> TimelineEditorPanel(
             project = project,

@@ -108,10 +108,41 @@ object BrainLexicon {
 
     // === SYSTEM 1: TRAIL & PATH DRAWING (trail_path) ===
     val trailPathStems = listOf(
-        "পথ", "রুট", "ট্রেইল", "সংযোগ", "বাণিজ্যপথ", "বাণিজ্য পথ", "যাতায়াত", "যাতায়াত",
-        "চলাচল", "কানেক্ট", "রেখা টানো", "রেখা টান", "দাগ টানো", "লাইন টান", "উপর দিয়ে", "উপর দিয়ে",
-        "উড়ে", "উড়ে", "যানবাহন", "ফ্লাইট", "flight path", "trade route", "trail", "route", "corridor", "connect", "link"
+        "পথ", "রুট", "ট্রেইল", "সংযোগ", "সংযোগস্থল", "বাণিজ্যপথ", "বাণিজ্য পথ", "বাণিজ্যের পথ",
+        "সমুদ্রপথ", "সমুদ্র পথ", "জলপথ", "স্থলপথ", "রেশম পথ", "সিল্ক রোড", "মসলা পথ",
+        "যাতায়াত", "যাতায়াত", "চলাচল", "কানেক্ট", "রেখা টানো", "রেখা টান", "দাগ টানো",
+        "লাইন টান", "উপর দিয়ে", "উপর দিয়ে", "উড়ে", "উড়ে", "যানবাহন", "ফ্লাইট",
+        "flight path", "trade route", "silk road", "spice route", "maritime route",
+        "sea lane", "trail", "route", "corridor", "connect", "link", "junction", "crossroads"
     )
+
+    // === SYSTEM 1B: EDUCATIONAL / HISTORICAL / COASTAL / TRADE DOCUMENTARY ===
+    val coastalGeographyStems = listOf(
+        "উপকূল", "উপকূলে", "উপকূলীয়", "উপকূলীয়", "উপকূলবর্তী", "উপকূল ঘেঁষে", "ঘেঁষে",
+        "তীর ঘেঁষে", "তীরে", "পাশ ঘেঁষে", "বন্দর", "প্রণালী", "প্রণালি", "উপসাগর", "মহাসাগর", "সাগর",
+        "coast", "coastal", "shore", "shoreline", "along the coast", "waterfront", "strait", "harbor", "port"
+    )
+    val tradeCorridorStems = listOf(
+        "বাণিজ্য", "বাণিজ্যিক", "বাণিজ্য পথ", "বাণিজ্যপথ", "বাণিজ্যের", "ব্যবসা", "ব্যবসা বাণিজ্য",
+        "সওদাগরি", "নৌবাণিজ্য", "নৌ-বাণিজ্য", "সমুদ্রপথ", "সমুদ্র পথ", "জলপথ", "মসলা পথ",
+        "রেশম পথ", "সিল্ক রোড", "পণ্য", "কার্গো", "রপ্তানি", "আমদানি",
+        "trade", "commerce", "commercial", "merchant", "cargo", "maritime trade", "spice route", "silk road"
+    )
+    val eastWestJunctionStems = listOf(
+        "সংযোগস্থল", "সংযোগ স্থল", "মিলনস্থল", "কেন্দ্রস্থল", "সেতুবন্ধন", "প্রবেশদ্বার", "মোহনা",
+        "পূর্ব ও পশ্চিম", "পূর্ব-পশ্চিম", "পূর্ব পশ্চিম", "প্রাচ্য ও পাশ্চাত্য", "পূর্বের", "পশ্চিমের",
+        "এশিয়া ও ইউরোপ", "এশিয়া ও ইউরোপ", "গুরুত্বপূর্ণ স্থান", "কৌশলগত অবস্থান",
+        "junction", "crossroads", "hub", "gateway", "bridge", "east and west", "east-west", "east to west", "strategic hub"
+    )
+    val educationalDocumentaryStems = listOf(
+        "গড়ে ওঠা", "গড়ে ওঠা", "গড়ে উঠেছিল", "গড়ে উঠেছিল", "অঞ্চল", "অঞ্চলটি",
+        "ইতিহাস", "ঐতিহাসিক", "প্রাচীন", "সভ্যতা", "সাম্রাজ্য", "যুগ", "শতাব্দী",
+        "শিক্ষামূলক", "এডুকেশন", "পাঠ", "জানুন", "জেনে নিন", "ভৌগোলিক", "ভূগোল",
+        "ডকুমেন্টারি", "কাহিনী", "কাহিনি", "গল্প", "ব্যাখ্যা", "মানচিত্রের গল্প",
+        "educational", "education", "history", "historical", "ancient", "civilization", "empire",
+        "documentary", "geography", "explained", "story", "lesson", "region", "developed", "emerged"
+    )
+    val silkRoadStems = listOf("রেশম পথ", "সিল্ক রোড", "silk road")
 
     val trailFlowArrowStems = listOf(
         "ফ্লো অ্যারো", "ফ্লো এ্যারো", "তীর পথ", "তীরের পথ", "বড় তীর", "বড় তীর",
@@ -602,8 +633,10 @@ object BrainLexicon {
         listOf("no vehicle", "none", "শুধু পিন", "শুধু লোকেশন").any { lower.contains(it) } -> VehicleType.NONE
         listOf("drone", "ড্রোন", "fpv", "হেলিকপ্টার", "helicopter", "চপার", "chopper").any { lower.contains(it) } -> VehicleType.DRONE
         listOf("train", "rail", "ট্রেন", "রেল", "মেট্রো").any { lower.contains(it) } -> VehicleType.TRAIN
-        listOf("ship", "boat", "cruise", "জাহাজ", "নৌকা", "বোট", "লঞ্চ", "স্টিমার").any { lower.contains(it) } -> VehicleType.SHIP
-        listOf("car", "bus", "drive", "road", "গাড়ি", "গাড়ি", "বাস", "ট্রাক", "বাইক").any { lower.contains(it) } -> VehicleType.CAR
+        listOf("ship", "boat", "cruise", "জাহাজ", "নৌকা", "বোট", "লঞ্চ", "স্টিমার", "কার্গো", "cargo", "vessel", "fleet").any { lower.contains(it) } -> VehicleType.SHIP
+        Regex("""\b(?:car|bus|drive|road)\b""").containsMatchIn(lower) ||
+            Regex("""(?:^|[\s,।])বাস(?:ে|ের|টা|টি|গুলো)?(?=$|[\s,।])""").containsMatchIn(lower) ||
+            listOf("গাড়ি", "গাড়ি", "ট্রাক", "বাইক").any { lower.contains(it) } -> VehicleType.CAR
         listOf("plane", "flight", "fly", "বিমান", "প্লেন", "ফ্লাইট", "উড়োজাহাজ", "উড়োজাহাজ").any { lower.contains(it) } -> VehicleType.AIRPLANE
         else -> null
     }
@@ -810,6 +843,30 @@ object BrainLexicon {
         )
     }
 
+    fun isEducationalTradeCorridorClause(lower: String): Boolean {
+        val hasTrade = tradeCorridorStems.any { lower.contains(it) }
+        val hasJunction = eastWestJunctionStems.any { lower.contains(it) }
+        val hasCoast = coastalGeographyStems.any { lower.contains(it) }
+        val hasEdu = educationalDocumentaryStems.any { lower.contains(it) }
+        return hasTrade || hasJunction || (hasCoast && hasEdu)
+    }
+
+    fun isMaritimeTradeClause(lower: String): Boolean {
+        if (silkRoadStems.any { lower.contains(it) }) return false
+        return listOf(
+            "সাগর", "মহাসাগর", "উপসাগর", "উপকূল", "সমুদ্র", "প্রণালী", "প্রণালি", "বন্দর", "জলপথ",
+            "sea", "ocean", "coast", "coastal", "maritime", "strait", "canal", "port", "red sea", "bay of bengal"
+        ).any { lower.contains(it) }
+    }
+
+    fun extractDocumentaryCaption(rawClause: String): String {
+        val trimmed = rawClause
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('।', '.', ',', ';', '-', '"', '\'')
+        return if (trimmed.length <= 76) trimmed else trimmed.take(73).trimEnd() + "..."
+    }
+
     fun isClearAllCommand(lower: String): Boolean =
         clearTimelineStems.any { lower.contains(it) }
 
@@ -827,6 +884,7 @@ object BrainLexicon {
             isCountryPopOut3DRequested(clauseLower) ||
             isCinematicFrameRequested(clauseLower) ||
             isKenBurnsDriftRequested(clauseLower) ||
+            isEducationalTradeCorridorClause(clauseLower) ||
             trailFlowArrowStems.any { clauseLower.contains(it) } ||
             extractStatCounter(clauseLower, clauseLower) != null ||
             extractYearRange(clauseLower) != null ||

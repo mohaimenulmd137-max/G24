@@ -52,7 +52,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.StatMetric
+import com.example.engine.SoundEffectsEngine
 import com.example.model.AnimationScene
+import com.example.model.DragOverlayTarget
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
 import com.example.model.MarkerStyle
@@ -60,29 +62,203 @@ import com.example.model.RangeRingOverlay
 import com.example.model.SceneType
 import com.example.model.SfxStyle
 import com.example.model.StatCounterOverlay
+import com.example.model.collectAvailableDragTargets
 import com.example.ui.theme.BeatCoral
 import com.example.ui.theme.RouteAmber
 import com.example.ui.theme.StrokeSubtle
 import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.TelemetryCyan
-import com.example.viewmodel.DragLabelTarget
 import com.example.viewmodel.PlacePickerPurpose
 import com.example.viewmodel.PreviewInteractionMode
+
+@Composable
+internal fun MissileAndActionTimingSection(
+    scene: AnimationScene,
+    onUpdateScene: (AnimationScene) -> Unit
+) {
+    Surface(
+        color = StudioObsidian,
+        border = BorderStroke(1.dp, StrokeSubtle),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        val baseMs = if (scene.actionFullClipTiming) {
+            scene.durationMs.coerceAtLeast(300L)
+        } else {
+            scene.transitionMs.coerceIn(300L, scene.durationMs)
+        }
+        val baseSec = baseMs / 1000f
+        val startFrac = scene.actionStartFraction.coerceIn(0f, 0.85f)
+        val endFrac = scene.actionEndFraction.coerceIn((startFrac + 0.08f).coerceAtMost(1f), 1.0f)
+
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Action & Missile Timing (মিসাইল ও অ্যাকশন সময়)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = RouteAmber,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        onUpdateScene(
+                            scene.copy(
+                                actionStartFraction = 0.0f,
+                                actionEndFraction = 0.88f,
+                                actionFullClipTiming = true,
+                                missileCustomLaunchFractions = emptyList()
+                            )
+                        )
+                    }
+                ) { Text("Reset", style = MaterialTheme.typography.labelSmall) }
+            }
+
+            // Full clip duration vs transition-only toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = scene.actionFullClipTiming,
+                    onClick = { onUpdateScene(scene.copy(actionFullClipTiming = true)) },
+                    label = { Text("Full Clip (${"%.1f".format(scene.durationMs / 1000f)}s)", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.weight(1f).testTag("timing_scope_full_clip")
+                )
+                FilterChip(
+                    selected = !scene.actionFullClipTiming,
+                    onClick = { onUpdateScene(scene.copy(actionFullClipTiming = false)) },
+                    label = { Text("Fly Only (${"%.1f".format(scene.transitionMs / 1000f)}s)", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.weight(1f).testTag("timing_scope_fly_only")
+                )
+            }
+
+            // Quick timing presets
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    Triple("Instant (0→90%)", 0.0f, 0.90f),
+                    Triple("Mid Clip (35→92%)", 0.35f, 0.92f),
+                    Triple("Late Impact (60→100%)", 0.60f, 1.0f)
+                ).forEach { (lbl, s, e) ->
+                    FilterChip(
+                        selected = kotlin.math.abs(startFrac - s) < 0.04f && kotlin.math.abs(endFrac - e) < 0.04f,
+                        onClick = { onUpdateScene(scene.copy(actionStartFraction = s, actionEndFraction = e)) },
+                        label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Start / Launch Delay (কখন শুরু হবে)", style = MaterialTheme.typography.labelMedium)
+                Text("${(startFrac * 100).toInt()}% (${"%.1f".format(baseSec * startFrac)}s)", style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
+            }
+            Slider(
+                value = startFrac,
+                onValueChange = { v ->
+                    val s = v.coerceIn(0f, 0.85f)
+                    val e = maxOf(endFrac, (s + 0.08f).coerceAtMost(1.0f))
+                    onUpdateScene(scene.copy(actionStartFraction = s, actionEndFraction = e))
+                },
+                valueRange = 0f..0.85f,
+                colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan),
+                modifier = Modifier.testTag("action_start_slider")
+            )
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Finish / Impact Time (কখন আঘাত করবে)", style = MaterialTheme.typography.labelMedium)
+                Text("${(endFrac * 100).toInt()}% (${"%.1f".format(baseSec * endFrac)}s)", style = MaterialTheme.typography.labelSmall, color = BeatCoral)
+            }
+            Slider(
+                value = endFrac,
+                onValueChange = { v ->
+                    val e = v.coerceIn(0.12f, 1.0f)
+                    val s = minOf(startFrac, (e - 0.08f).coerceAtLeast(0f))
+                    onUpdateScene(scene.copy(actionStartFraction = s, actionEndFraction = e))
+                },
+                valueRange = 0.12f..1.0f,
+                colors = SliderDefaults.colors(thumbColor = BeatCoral, activeTrackColor = BeatCoral),
+                modifier = Modifier.testTag("action_end_slider")
+            )
+
+            // Individual Per-Missile Launch Timing (when wave has multiple missiles)
+            if (scene.missileCount > 1) {
+                HorizontalDivider(color = StrokeSubtle)
+                val editableCount = minOf(scene.missileCount, 12)
+                val windowSpanSec = baseSec * (endFrac - startFrac).coerceAtLeast(0.08f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Per-Missile Launch Delay (${scene.missileCount}টি মিসাইল)", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
+                    if (scene.missileCustomLaunchFractions.isNotEmpty()) {
+                        TextButton(onClick = { onUpdateScene(scene.copy(missileCustomLaunchFractions = emptyList())) }) {
+                            Text("Auto Wave", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                for (mIdx in 0 until editableCount) {
+                    val curDelay = SoundEffectsEngine.computeMissileLaunchDelay(scene, mIdx, scene.missileCount)
+                    val launchAtSec = baseSec * startFrac + windowSpanSec * curDelay
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Missile #${mIdx + 1}", style = MaterialTheme.typography.labelSmall)
+                        Text("${"%.1f".format(launchAtSec)}s (${(curDelay * 100).toInt()}%)", style = MaterialTheme.typography.labelSmall, color = RouteAmber)
+                    }
+                    Slider(
+                        value = curDelay.coerceIn(0f, 0.72f),
+                        onValueChange = { newVal ->
+                            val nextList = MutableList(editableCount) { idx ->
+                                scene.missileCustomLaunchFractions.getOrNull(idx)
+                                    ?: SoundEffectsEngine.computeMissileLaunchDelay(scene.copy(missileCustomLaunchFractions = emptyList()), idx, scene.missileCount)
+                            }
+                            nextList[mIdx] = newVal.coerceIn(0f, 0.72f)
+                            onUpdateScene(scene.copy(missileCustomLaunchFractions = nextList))
+                        },
+                        valueRange = 0f..0.72f,
+                        colors = SliderDefaults.colors(thumbColor = RouteAmber, activeTrackColor = RouteAmber),
+                        modifier = Modifier.testTag("missile_delay_slider_$mIdx")
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun SceneTextAndPositionTab(
     scene: AnimationScene,
     showCoordinatesHud: Boolean,
+    showCompass: Boolean,
     previewInteractionMode: PreviewInteractionMode,
-    dragLabelTarget: DragLabelTarget,
+    dragLabelTarget: DragOverlayTarget,
     onUpdateScene: (AnimationScene) -> Unit,
     onToggleHud: () -> Unit,
+    onToggleCompass: () -> Unit,
     onSetInteractionMode: (PreviewInteractionMode) -> Unit,
-    onSetDragTarget: (DragLabelTarget) -> Unit
+    onSetDragTarget: (DragOverlayTarget) -> Unit
 ) {
+    val countryPalette = listOf(
+        0xFFFF3B30.toInt() to "লাল",
+        0xFF2979FF.toInt() to "নীল",
+        0xFF00E676.toInt() to "সবুজ",
+        0xFFFFD600.toInt() to "হলুদ",
+        0xFFFF9100.toInt() to "কমলা",
+        0xFFE040FB.toInt() to "বেগুনি",
+        0xFFFFFFFF.toInt() to "সাদা"
+    )
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Quick 1-Tap Delete / Hide Bar for Label Text, Black Card Box, Pin, and Bottom HUD
+        // Quick 1-Tap Hide / Delete Bar for EVERYTHING on Screen
         Surface(
             color = StudioObsidian,
             border = BorderStroke(1.dp, StrokeSubtle),
@@ -96,7 +272,7 @@ internal fun SceneTextAndPositionTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.DeleteOutline, "Delete or hide screen labels", tint = BeatCoral, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Hide / Delete Box, Pin & Bars (এক ক্লিকে ডিলিট/লুকান)", style = MaterialTheme.typography.labelMedium, color = BeatCoral)
+                    Text("Hide / Delete Anything (যেকোনো লেখা, বক্স, কার্ড ডিলিট/লুকান)", style = MaterialTheme.typography.labelMedium, color = BeatCoral)
                 }
 
                 Row(
@@ -133,17 +309,48 @@ internal fun SceneTextAndPositionTab(
                         label = { Text("Bottom HUD (${if (showCoordinatesHud) "ON" else "OFF"})", style = MaterialTheme.typography.labelSmall) },
                         modifier = Modifier.testTag("toggle_bottom_hud_chip")
                     )
+                    FilterChip(
+                        selected = showCompass,
+                        onClick = onToggleCompass,
+                        label = { Text("Compass (${if (showCompass) "ON" else "OFF"})", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("toggle_compass_chip")
+                    )
+                    if (scene.comparisonCountries.isNotEmpty() || scene.sceneType == SceneType.COUNTRY_COMPARISON) {
+                        FilterChip(
+                            selected = scene.showCompareCard,
+                            onClick = { onUpdateScene(scene.copy(showCompareCard = !scene.showCompareCard)) },
+                            label = { Text("Compare Card (${if (scene.showCompareCard) "ON" else "OFF"})", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("toggle_compare_card_chip")
+                        )
+                        FilterChip(
+                            selected = scene.showCompareCardBg,
+                            onClick = { onUpdateScene(scene.copy(showCompareCardBg = !scene.showCompareCardBg)) },
+                            label = { Text("Compare Box (${if (scene.showCompareCardBg) "ON" else "OFF"})", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("toggle_compare_box_chip")
+                        )
+                    }
+                    if (scene.rangeRing != null) {
+                        FilterChip(
+                            selected = scene.rangeRing.showBadge,
+                            onClick = { onUpdateScene(scene.copy(rangeRing = scene.rangeRing.copy(showBadge = !scene.rangeRing.showBadge))) },
+                            label = { Text("Range Text", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
                 }
 
-                val hasExtraOverlays = scene.hookTitleText != null ||
+                // 1-Tap Delete chips for every overlay, extra country, and march force badge
+                val hasDeletableItems = scene.hookTitleText != null ||
                     scene.lowerThirdText != null ||
                     scene.calloutOverlay != null ||
                     scene.startYear != null ||
                     scene.endYear != null ||
                     scene.blocBadgeTitle != null ||
-                    scene.statCounter != null
+                    scene.statCounter != null ||
+                    scene.rangeRing != null ||
+                    scene.extraHighlightCountries.isNotEmpty() ||
+                    scene.dualMarchUnits.isNotEmpty()
 
-                if (hasExtraOverlays) {
+                if (hasDeletableItems) {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -196,7 +403,426 @@ internal fun SceneTextAndPositionTab(
                                 label = { Text("Stat Counter", style = MaterialTheme.typography.labelSmall) }
                             )
                         }
+                        if (scene.rangeRing != null) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { onUpdateScene(scene.copy(rangeRing = null)) },
+                                trailingIcon = { Icon(Icons.Default.Close, "Delete Range Ring", modifier = Modifier.size(14.dp)) },
+                                label = { Text("Range Ring", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        scene.extraHighlightCountries.forEachIndexed { idx, layer ->
+                            FilterChip(
+                                selected = true,
+                                onClick = {
+                                    val clearedPrimary = if (scene.highlightCountry.equals(layer.countryName, ignoreCase = true)) null else scene.highlightCountry
+                                    onUpdateScene(
+                                        scene.copy(
+                                            highlightCountry = clearedPrimary,
+                                            extraHighlightCountries = scene.extraHighlightCountries.filterIndexed { i, _ -> i != idx }
+                                        )
+                                    )
+                                },
+                                trailingIcon = { Icon(Icons.Default.Close, "Delete ${layer.countryName}", modifier = Modifier.size(14.dp)) },
+                                label = { Text(layer.labelOverride ?: layer.countryName, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        scene.dualMarchUnits.forEachIndexed { idx, unit ->
+                            FilterChip(
+                                selected = true,
+                                onClick = {
+                                    onUpdateScene(scene.copy(dualMarchUnits = scene.dualMarchUnits.filterIndexed { i, _ -> i != idx }))
+                                },
+                                trailingIcon = { Icon(Icons.Default.Close, "Delete ${unit.originName}", modifier = Modifier.size(14.dp)) },
+                                label = { Text("${unit.originName} Force", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
                     }
+                }
+            }
+        }
+
+        // Universal Element Selector: Drag, Edit, Resize, Hide/Delete ANY Country, Card, Badge, HUD, or Compass
+        Surface(
+            color = StudioObsidian,
+            border = BorderStroke(1.dp, StrokeSubtle),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Move & Edit Any Item (যেকোনো দেশ/কার্ড/বাটন সরান)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    val isDragging = previewInteractionMode == PreviewInteractionMode.DRAG_LABEL
+                    FilterChip(
+                        selected = isDragging,
+                        onClick = {
+                            onSetInteractionMode(
+                                if (isDragging) PreviewInteractionMode.CAMERA else PreviewInteractionMode.DRAG_LABEL
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Default.OpenWith, "Drag on map", modifier = Modifier.size(16.dp)) },
+                        label = { Text(if (isDragging) "Done Moving" else "Drag on Map") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = TelemetryCyan,
+                            selectedLabelColor = StudioObsidian
+                        ),
+                        modifier = Modifier.testTag("toggle_drag_label_mode")
+                    )
+                }
+
+                // All selectable items in scene (including hidden ones so user can unhide/delete/move them!)
+                val allSelectableTargets = buildList {
+                    add(DragOverlayTarget.Fixed.PLACE_LABEL)
+                    scene.extraHighlightCountries.forEachIndexed { idx, layer ->
+                        add(DragOverlayTarget.CountryLayer(idx, layer.countryName))
+                    }
+                    scene.dualMarchUnits.forEachIndexed { idx, unit ->
+                        add(DragOverlayTarget.MarchForceBadge(idx, unit.originName))
+                    }
+                    if (scene.comparisonCountries.isNotEmpty() || scene.sceneType == SceneType.COUNTRY_COMPARISON) {
+                        add(DragOverlayTarget.Fixed.COMPARE_CARD)
+                    }
+                    if (scene.calloutOverlay != null) add(DragOverlayTarget.Fixed.CALLOUT)
+                    if (scene.hookTitleText != null) add(DragOverlayTarget.Fixed.HOOK_TITLE)
+                    if (scene.lowerThirdText != null) add(DragOverlayTarget.Fixed.LOWER_THIRD)
+                    if (scene.statCounter != null) add(DragOverlayTarget.Fixed.STAT_COUNTER)
+                    if (scene.startYear != null) add(DragOverlayTarget.Fixed.YEAR_TICKER)
+                    if (scene.blocBadgeTitle != null) add(DragOverlayTarget.Fixed.BLOC_BADGE)
+                    if (scene.rangeRing != null) add(DragOverlayTarget.Fixed.RANGE_BADGE)
+                    add(DragOverlayTarget.Fixed.HUD_BAR)
+                    add(DragOverlayTarget.Fixed.COMPASS)
+                }.ifEmpty { collectAvailableDragTargets(scene, showCoordinatesHud, showCompass) }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    allSelectableTargets.forEach { target ->
+                        FilterChip(
+                            selected = dragLabelTarget == target,
+                            onClick = { onSetDragTarget(target) },
+                            label = { Text(target.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = RouteAmber,
+                                selectedLabelColor = StudioObsidian
+                            )
+                        )
+                    }
+                }
+
+                val (curX, curY) = when (val t = dragLabelTarget) {
+                    is DragOverlayTarget.Fixed -> when (t) {
+                        DragOverlayTarget.Fixed.PLACE_LABEL -> scene.labelOffsetX to scene.labelOffsetY
+                        DragOverlayTarget.Fixed.COMPARE_CARD -> scene.compareCardOffsetX to scene.compareCardOffsetY
+                        DragOverlayTarget.Fixed.CALLOUT -> (scene.calloutOverlay?.offsetX ?: 0f) to (scene.calloutOverlay?.offsetY ?: 0f)
+                        DragOverlayTarget.Fixed.HOOK_TITLE -> scene.hookOffsetX to scene.hookOffsetY
+                        DragOverlayTarget.Fixed.LOWER_THIRD -> scene.lowerThirdOffsetX to scene.lowerThirdOffsetY
+                        DragOverlayTarget.Fixed.STAT_COUNTER -> scene.counterOffsetX to scene.counterOffsetY
+                        DragOverlayTarget.Fixed.YEAR_TICKER -> scene.yearTickerOffsetX to scene.yearTickerOffsetY
+                        DragOverlayTarget.Fixed.BLOC_BADGE -> scene.blocOffsetX to scene.blocOffsetY
+                        DragOverlayTarget.Fixed.RANGE_BADGE -> (scene.rangeRing?.badgeOffsetX ?: 0f) to (scene.rangeRing?.badgeOffsetY ?: 0f)
+                        DragOverlayTarget.Fixed.HUD_BAR -> scene.hudOffsetX to scene.hudOffsetY
+                        DragOverlayTarget.Fixed.COMPASS -> scene.compassOffsetX to scene.compassOffsetY
+                    }
+                    is DragOverlayTarget.CountryLayer -> {
+                        val layer = scene.extraHighlightCountries.getOrNull(t.index)
+                        (layer?.offsetX ?: 0f) to (layer?.offsetY ?: 0f)
+                    }
+                    is DragOverlayTarget.MarchForceBadge -> {
+                        val unit = scene.dualMarchUnits.getOrNull(t.index)
+                        (unit?.badgeOffsetX ?: 0f) to (unit?.badgeOffsetY ?: 0f)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${dragLabelTarget.label} • X:${(curX * 100).toInt()}% Y:${(curY * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TelemetryCyan
+                    )
+                    TextButton(
+                        onClick = {
+                            val reset = when (val t = dragLabelTarget) {
+                                is DragOverlayTarget.Fixed -> when (t) {
+                                    DragOverlayTarget.Fixed.PLACE_LABEL -> scene.copy(labelOffsetX = 0f, labelOffsetY = 0f)
+                                    DragOverlayTarget.Fixed.COMPARE_CARD -> scene.copy(compareCardOffsetX = 0f, compareCardOffsetY = 0f)
+                                    DragOverlayTarget.Fixed.CALLOUT -> scene.copy(calloutOverlay = scene.calloutOverlay?.copy(offsetX = 0f, offsetY = 0f))
+                                    DragOverlayTarget.Fixed.HOOK_TITLE -> scene.copy(hookOffsetX = 0f, hookOffsetY = 0f)
+                                    DragOverlayTarget.Fixed.LOWER_THIRD -> scene.copy(lowerThirdOffsetX = 0f, lowerThirdOffsetY = 0f)
+                                    DragOverlayTarget.Fixed.STAT_COUNTER -> scene.copy(counterOffsetX = 0f, counterOffsetY = 0f)
+                                    DragOverlayTarget.Fixed.YEAR_TICKER -> scene.copy(yearTickerOffsetX = 0f, yearTickerOffsetY = 0f)
+                                    DragOverlayTarget.Fixed.BLOC_BADGE -> scene.copy(blocOffsetX = 0f, blocOffsetY = 0f)
+                                    DragOverlayTarget.Fixed.RANGE_BADGE -> scene.copy(rangeRing = scene.rangeRing?.copy(badgeOffsetX = 0f, badgeOffsetY = 0f))
+                                    DragOverlayTarget.Fixed.HUD_BAR -> scene.copy(hudOffsetX = 0f, hudOffsetY = 0f)
+                                    DragOverlayTarget.Fixed.COMPASS -> scene.copy(compassOffsetX = 0f, compassOffsetY = 0f)
+                                }
+                                is DragOverlayTarget.CountryLayer -> scene.copy(
+                                    extraHighlightCountries = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                        if (i == t.index) it.copy(offsetX = 0f, offsetY = 0f) else it
+                                    }
+                                )
+                                is DragOverlayTarget.MarchForceBadge -> scene.copy(
+                                    dualMarchUnits = scene.dualMarchUnits.mapIndexed { i, it ->
+                                        if (i == t.index) it.copy(badgeOffsetX = 0f, badgeOffsetY = 0f) else it
+                                    }
+                                )
+                            }
+                            onUpdateScene(reset)
+                        }
+                    ) {
+                        Icon(Icons.Default.Refresh, "Reset position", modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset Pos")
+                    }
+                }
+
+                Slider(
+                    value = curX.coerceIn(-0.85f, 0.85f),
+                    onValueChange = { nx ->
+                        val next = when (val t = dragLabelTarget) {
+                            is DragOverlayTarget.Fixed -> when (t) {
+                                DragOverlayTarget.Fixed.PLACE_LABEL -> scene.copy(labelOffsetX = nx)
+                                DragOverlayTarget.Fixed.COMPARE_CARD -> scene.copy(compareCardOffsetX = nx)
+                                DragOverlayTarget.Fixed.CALLOUT -> scene.copy(calloutOverlay = scene.calloutOverlay?.copy(offsetX = nx))
+                                DragOverlayTarget.Fixed.HOOK_TITLE -> scene.copy(hookOffsetX = nx)
+                                DragOverlayTarget.Fixed.LOWER_THIRD -> scene.copy(lowerThirdOffsetX = nx)
+                                DragOverlayTarget.Fixed.STAT_COUNTER -> scene.copy(counterOffsetX = nx)
+                                DragOverlayTarget.Fixed.YEAR_TICKER -> scene.copy(yearTickerOffsetX = nx)
+                                DragOverlayTarget.Fixed.BLOC_BADGE -> scene.copy(blocOffsetX = nx)
+                                DragOverlayTarget.Fixed.RANGE_BADGE -> scene.copy(rangeRing = scene.rangeRing?.copy(badgeOffsetX = nx))
+                                DragOverlayTarget.Fixed.HUD_BAR -> scene.copy(hudOffsetX = nx)
+                                DragOverlayTarget.Fixed.COMPASS -> scene.copy(compassOffsetX = nx)
+                            }
+                            is DragOverlayTarget.CountryLayer -> scene.copy(
+                                extraHighlightCountries = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(showLabel = true, offsetX = nx) else it
+                                }
+                            )
+                            is DragOverlayTarget.MarchForceBadge -> scene.copy(
+                                dualMarchUnits = scene.dualMarchUnits.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(showBadge = true, badgeOffsetX = nx) else it
+                                }
+                            )
+                        }
+                        onUpdateScene(next)
+                    },
+                    valueRange = -0.85f..0.85f,
+                    colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan),
+                    modifier = Modifier.testTag("overlay_offset_x_slider")
+                )
+
+                Slider(
+                    value = curY.coerceIn(-0.85f, 0.85f),
+                    onValueChange = { ny ->
+                        val next = when (val t = dragLabelTarget) {
+                            is DragOverlayTarget.Fixed -> when (t) {
+                                DragOverlayTarget.Fixed.PLACE_LABEL -> scene.copy(labelOffsetY = ny)
+                                DragOverlayTarget.Fixed.COMPARE_CARD -> scene.copy(compareCardOffsetY = ny)
+                                DragOverlayTarget.Fixed.CALLOUT -> scene.copy(calloutOverlay = scene.calloutOverlay?.copy(offsetY = ny))
+                                DragOverlayTarget.Fixed.HOOK_TITLE -> scene.copy(hookOffsetY = ny)
+                                DragOverlayTarget.Fixed.LOWER_THIRD -> scene.copy(lowerThirdOffsetY = ny)
+                                DragOverlayTarget.Fixed.STAT_COUNTER -> scene.copy(counterOffsetY = ny)
+                                DragOverlayTarget.Fixed.YEAR_TICKER -> scene.copy(yearTickerOffsetY = ny)
+                                DragOverlayTarget.Fixed.BLOC_BADGE -> scene.copy(blocOffsetY = ny)
+                                DragOverlayTarget.Fixed.RANGE_BADGE -> scene.copy(rangeRing = scene.rangeRing?.copy(badgeOffsetY = ny))
+                                DragOverlayTarget.Fixed.HUD_BAR -> scene.copy(hudOffsetY = ny)
+                                DragOverlayTarget.Fixed.COMPASS -> scene.copy(compassOffsetY = ny)
+                            }
+                            is DragOverlayTarget.CountryLayer -> scene.copy(
+                                extraHighlightCountries = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(showLabel = true, offsetY = ny) else it
+                                }
+                            )
+                            is DragOverlayTarget.MarchForceBadge -> scene.copy(
+                                dualMarchUnits = scene.dualMarchUnits.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(showBadge = true, badgeOffsetY = ny) else it
+                                }
+                            )
+                        }
+                        onUpdateScene(next)
+                    },
+                    valueRange = -0.85f..0.85f,
+                    colors = SliderDefaults.colors(thumbColor = RouteAmber, activeTrackColor = RouteAmber),
+                    modifier = Modifier.testTag("overlay_offset_y_slider")
+                )
+
+                // Per-Selected-Element Independent Text, Size, Box BG, Color & Delete Controls
+                when (val t = dragLabelTarget) {
+                    is DragOverlayTarget.CountryLayer -> {
+                        val layer = scene.extraHighlightCountries.getOrNull(t.index)
+                        if (layer != null) {
+                            HorizontalDivider(color = StrokeSubtle)
+                            OutlinedTextField(
+                                value = layer.labelOverride ?: "",
+                                onValueChange = { txt ->
+                                    val updated = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                        if (i == t.index) it.copy(labelOverride = txt.ifBlank { null }) else it
+                                    }
+                                    onUpdateScene(scene.copy(extraHighlightCountries = updated))
+                                },
+                                label = { Text("${layer.countryName} Custom Label (নিজের নাম লিখুন)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("country_label_override_input")
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = layer.showLabel,
+                                    onClick = {
+                                        onUpdateScene(scene.copy(extraHighlightCountries = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                            if (i == t.index) it.copy(showLabel = !it.showLabel) else it
+                                        }))
+                                    },
+                                    label = { Text("Label", style = MaterialTheme.typography.labelSmall) }
+                                )
+                                FilterChip(
+                                    selected = layer.showBorder,
+                                    onClick = {
+                                        onUpdateScene(scene.copy(extraHighlightCountries = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                            if (i == t.index) it.copy(showBorder = !it.showBorder) else it
+                                        }))
+                                    },
+                                    label = { Text("Border", style = MaterialTheme.typography.labelSmall) }
+                                )
+                                FilterChip(
+                                    selected = layer.showLabelBoxBg,
+                                    onClick = {
+                                        onUpdateScene(scene.copy(extraHighlightCountries = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                            if (i == t.index) it.copy(showLabelBoxBg = !it.showLabelBoxBg) else it
+                                        }))
+                                    },
+                                    label = { Text("Box BG", style = MaterialTheme.typography.labelSmall) }
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        onUpdateScene(scene.copy(extraHighlightCountries = scene.extraHighlightCountries.filterIndexed { i, _ -> i != t.index }))
+                                        onSetDragTarget(DragOverlayTarget.Fixed.PLACE_LABEL)
+                                    },
+                                    trailingIcon = { Icon(Icons.Default.Close, "Delete country", modifier = Modifier.size(13.dp)) },
+                                    label = { Text("Delete", style = MaterialTheme.typography.labelSmall, color = BeatCoral) }
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${layer.countryName} Label Size", style = MaterialTheme.typography.labelMedium)
+                                Text("${"%.2f".format(layer.labelScale)}x", style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
+                            }
+                            Slider(
+                                value = layer.labelScale.coerceIn(0.55f, 2.2f),
+                                onValueChange = { sc ->
+                                    onUpdateScene(scene.copy(extraHighlightCountries = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                        if (i == t.index) it.copy(labelScale = sc) else it
+                                    }))
+                                },
+                                valueRange = 0.55f..2.2f
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                countryPalette.forEach { (hex, cLbl) ->
+                                    FilterChip(
+                                        selected = layer.colorHex == hex,
+                                        onClick = {
+                                            onUpdateScene(scene.copy(extraHighlightCountries = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                                if (i == t.index) it.copy(colorHex = hex) else it
+                                            }))
+                                        },
+                                        leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(Color(hex))) },
+                                        label = { Text(cLbl, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    is DragOverlayTarget.MarchForceBadge -> {
+                        val unit = scene.dualMarchUnits.getOrNull(t.index)
+                        if (unit != null) {
+                            HorizontalDivider(color = StrokeSubtle)
+                            OutlinedTextField(
+                                value = unit.originName,
+                                onValueChange = { txt ->
+                                    onUpdateScene(scene.copy(dualMarchUnits = scene.dualMarchUnits.mapIndexed { i, it ->
+                                        if (i == t.index) it.copy(originName = txt) else it
+                                    }))
+                                },
+                                label = { Text("Force Badge Name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = unit.showBadge,
+                                    onClick = {
+                                        onUpdateScene(scene.copy(dualMarchUnits = scene.dualMarchUnits.mapIndexed { i, it ->
+                                            if (i == t.index) it.copy(showBadge = !it.showBadge) else it
+                                        }))
+                                    },
+                                    label = { Text("Badge", style = MaterialTheme.typography.labelSmall) }
+                                )
+                                FilterChip(
+                                    selected = unit.showBadgeBoxBg,
+                                    onClick = {
+                                        onUpdateScene(scene.copy(dualMarchUnits = scene.dualMarchUnits.mapIndexed { i, it ->
+                                            if (i == t.index) it.copy(showBadgeBoxBg = !it.showBadgeBoxBg) else it
+                                        }))
+                                    },
+                                    label = { Text("Box BG", style = MaterialTheme.typography.labelSmall) }
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        onUpdateScene(scene.copy(dualMarchUnits = scene.dualMarchUnits.filterIndexed { i, _ -> i != t.index }))
+                                        onSetDragTarget(DragOverlayTarget.Fixed.PLACE_LABEL)
+                                    },
+                                    trailingIcon = { Icon(Icons.Default.Close, "Delete force", modifier = Modifier.size(13.dp)) },
+                                    label = { Text("Delete", style = MaterialTheme.typography.labelSmall, color = BeatCoral) }
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Badge Size", style = MaterialTheme.typography.labelMedium)
+                                Text("${"%.2f".format(unit.badgeScale)}x", style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
+                            }
+                            Slider(
+                                value = unit.badgeScale.coerceIn(0.6f, 2.0f),
+                                onValueChange = { sc ->
+                                    onUpdateScene(scene.copy(dualMarchUnits = scene.dualMarchUnits.mapIndexed { i, it ->
+                                        if (i == t.index) it.copy(badgeScale = sc) else it
+                                    }))
+                                },
+                                valueRange = 0.6f..2.0f
+                            )
+                        }
+                    }
+                    DragOverlayTarget.Fixed.COMPARE_CARD -> {
+                        HorizontalDivider(color = StrokeSubtle)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Compare Card Size (কার্ডের সাইজ)", style = MaterialTheme.typography.labelMedium)
+                            Text("${"%.2f".format(scene.compareCardScale)}x", style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
+                        }
+                        Slider(
+                            value = scene.compareCardScale.coerceIn(0.6f, 1.45f),
+                            onValueChange = { onUpdateScene(scene.copy(compareCardScale = it)) },
+                            valueRange = 0.6f..1.45f
+                        )
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -225,131 +851,9 @@ internal fun SceneTextAndPositionTab(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Direct Drag Mode on Preview + Offset Sliders
-        Surface(
-            color = StudioObsidian,
-            border = BorderStroke(1.dp, StrokeSubtle),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Move Any Text (যেকোনো জায়গায় বসান)", style = MaterialTheme.typography.titleSmall)
-                    val isDragging = previewInteractionMode == PreviewInteractionMode.DRAG_LABEL
-                    FilterChip(
-                        selected = isDragging,
-                        onClick = {
-                            onSetInteractionMode(
-                                if (isDragging) PreviewInteractionMode.CAMERA else PreviewInteractionMode.DRAG_LABEL
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Default.OpenWith, "Drag on map", modifier = Modifier.size(16.dp)) },
-                        label = { Text(if (isDragging) "Done Moving" else "Drag on Map") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = TelemetryCyan,
-                            selectedLabelColor = StudioObsidian
-                        ),
-                        modifier = Modifier.testTag("toggle_drag_label_mode")
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DragLabelTarget.entries.forEach { target ->
-                        FilterChip(
-                            selected = dragLabelTarget == target,
-                            onClick = { onSetDragTarget(target) },
-                            label = { Text(target.label, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-
-                val (curX, curY) = when (dragLabelTarget) {
-                    DragLabelTarget.PLACE_LABEL -> scene.labelOffsetX to scene.labelOffsetY
-                    DragLabelTarget.CALLOUT -> (scene.calloutOverlay?.offsetX ?: 0f) to (scene.calloutOverlay?.offsetY ?: 0f)
-                    DragLabelTarget.HOOK_TITLE -> scene.hookOffsetX to scene.hookOffsetY
-                    DragLabelTarget.LOWER_THIRD -> scene.lowerThirdOffsetX to scene.lowerThirdOffsetY
-                    DragLabelTarget.STAT_COUNTER -> scene.counterOffsetX to scene.counterOffsetY
-                    DragLabelTarget.YEAR_TICKER -> scene.yearTickerOffsetX to scene.yearTickerOffsetY
-                    DragLabelTarget.BLOC_BADGE -> scene.blocOffsetX to scene.blocOffsetY
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("X: ${(curX * 100).toInt()}% • Y: ${(curY * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
-                    TextButton(
-                        onClick = {
-                            val reset = when (dragLabelTarget) {
-                                DragLabelTarget.PLACE_LABEL -> scene.copy(labelOffsetX = 0f, labelOffsetY = 0f)
-                                DragLabelTarget.CALLOUT -> scene.copy(calloutOverlay = scene.calloutOverlay?.copy(offsetX = 0f, offsetY = 0f))
-                                DragLabelTarget.HOOK_TITLE -> scene.copy(hookOffsetX = 0f, hookOffsetY = 0f)
-                                DragLabelTarget.LOWER_THIRD -> scene.copy(lowerThirdOffsetX = 0f, lowerThirdOffsetY = 0f)
-                                DragLabelTarget.STAT_COUNTER -> scene.copy(counterOffsetX = 0f, counterOffsetY = 0f)
-                                DragLabelTarget.YEAR_TICKER -> scene.copy(yearTickerOffsetX = 0f, yearTickerOffsetY = 0f)
-                                DragLabelTarget.BLOC_BADGE -> scene.copy(blocOffsetX = 0f, blocOffsetY = 0f)
-                            }
-                            onUpdateScene(reset)
-                        }
-                    ) {
-                        Icon(Icons.Default.Refresh, "Reset position", modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Reset Pos")
-                    }
-                }
-
-                Slider(
-                    value = curX.coerceIn(-0.75f, 0.75f),
-                    onValueChange = { nx ->
-                        val next = when (dragLabelTarget) {
-                            DragLabelTarget.PLACE_LABEL -> scene.copy(labelOffsetX = nx)
-                            DragLabelTarget.CALLOUT -> scene.copy(calloutOverlay = scene.calloutOverlay?.copy(offsetX = nx))
-                            DragLabelTarget.HOOK_TITLE -> scene.copy(hookOffsetX = nx)
-                            DragLabelTarget.LOWER_THIRD -> scene.copy(lowerThirdOffsetX = nx)
-                            DragLabelTarget.STAT_COUNTER -> scene.copy(counterOffsetX = nx)
-                            DragLabelTarget.YEAR_TICKER -> scene.copy(yearTickerOffsetX = nx)
-                            DragLabelTarget.BLOC_BADGE -> scene.copy(blocOffsetX = nx)
-                        }
-                        onUpdateScene(next)
-                    },
-                    valueRange = -0.75f..0.75f,
-                    colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan)
-                )
-
-                Slider(
-                    value = curY.coerceIn(-0.75f, 0.75f),
-                    onValueChange = { ny ->
-                        val next = when (dragLabelTarget) {
-                            DragLabelTarget.PLACE_LABEL -> scene.copy(labelOffsetY = ny)
-                            DragLabelTarget.CALLOUT -> scene.copy(calloutOverlay = scene.calloutOverlay?.copy(offsetY = ny))
-                            DragLabelTarget.HOOK_TITLE -> scene.copy(hookOffsetY = ny)
-                            DragLabelTarget.LOWER_THIRD -> scene.copy(lowerThirdOffsetY = ny)
-                            DragLabelTarget.STAT_COUNTER -> scene.copy(counterOffsetY = ny)
-                            DragLabelTarget.YEAR_TICKER -> scene.copy(yearTickerOffsetY = ny)
-                            DragLabelTarget.BLOC_BADGE -> scene.copy(blocOffsetY = ny)
-                        }
-                        onUpdateScene(next)
-                    },
-                    valueRange = -0.75f..0.75f,
-                    colors = SliderDefaults.colors(thumbColor = RouteAmber, activeTrackColor = RouteAmber)
-                )
-            }
-        }
-
-        // Label Size & Color
+        // Global Label Size & Color
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Text Size Scale (লেখার সাইজ)", style = MaterialTheme.typography.bodyMedium)
+            Text("Main Text Size Scale (লেখার সাইজ)", style = MaterialTheme.typography.bodyMedium)
             Text("${"%.2f".format(scene.labelScale)}x", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan)
         }
         Slider(
@@ -550,7 +1054,8 @@ internal fun SceneTextAndPositionTab(
 internal fun SceneCompareAndTacticalTab(
     scene: AnimationScene,
     onUpdateScene: (AnimationScene) -> Unit,
-    onOpenPicker: (PlacePickerPurpose) -> Unit
+    onOpenPicker: (PlacePickerPurpose) -> Unit,
+    onMoveTargetOnMap: (DragOverlayTarget) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // Country Comparison Controls
@@ -580,6 +1085,85 @@ internal fun SceneCompareAndTacticalTab(
         }
 
         if (scene.comparisonCountries.isNotEmpty() || scene.sceneType == SceneType.COUNTRY_COMPARISON) {
+            // Comparison Card Visibility, Background Box, Size, & Move Controls
+            Surface(
+                color = StudioObsidian,
+                border = BorderStroke(1.dp, StrokeSubtle),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Comparison Card Layout (কার্ড সরান/সাইজ/ডিলিট)", style = MaterialTheme.typography.labelMedium, color = TelemetryCyan, modifier = Modifier.weight(1f))
+                        TextButton(
+                            onClick = {
+                                onUpdateScene(
+                                    scene.copy(
+                                        compareCardOffsetX = 0f,
+                                        compareCardOffsetY = 0f,
+                                        compareCardScale = 1.0f
+                                    )
+                                )
+                            }
+                        ) { Text("Reset", style = MaterialTheme.typography.labelSmall) }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = scene.showCompareCard,
+                            onClick = { onUpdateScene(scene.copy(showCompareCard = !scene.showCompareCard)) },
+                            label = { Text(if (scene.showCompareCard) "Card: ON" else "Card: Hidden", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("compare_card_visibility_chip")
+                        )
+                        FilterChip(
+                            selected = scene.showCompareCardBg,
+                            onClick = { onUpdateScene(scene.copy(showCompareCardBg = !scene.showCompareCardBg)) },
+                            label = { Text(if (scene.showCompareCardBg) "Box BG: ON" else "Box BG: OFF", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("compare_card_bg_chip")
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = { onMoveTargetOnMap(DragOverlayTarget.Fixed.COMPARE_CARD) },
+                            leadingIcon = { Icon(Icons.Default.OpenWith, "Move Compare Card on Map", modifier = Modifier.size(14.dp)) },
+                            label = { Text("Move Card on Map", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("move_compare_card_button")
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Card Size (কার্ডের সাইজ)", style = MaterialTheme.typography.labelMedium)
+                        Text("${"%.2f".format(scene.compareCardScale)}x", style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
+                    }
+                    Slider(
+                        value = scene.compareCardScale.coerceIn(0.6f, 1.45f),
+                        onValueChange = { onUpdateScene(scene.copy(compareCardScale = it)) },
+                        valueRange = 0.6f..1.45f,
+                        modifier = Modifier.testTag("compare_card_scale_slider")
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Card Position X / Y", style = MaterialTheme.typography.labelMedium)
+                        Text("X:${(scene.compareCardOffsetX * 100).toInt()}% Y:${(scene.compareCardOffsetY * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = RouteAmber)
+                    }
+                    Slider(
+                        value = scene.compareCardOffsetX.coerceIn(-0.65f, 0.65f),
+                        onValueChange = { onUpdateScene(scene.copy(compareCardOffsetX = it)) },
+                        valueRange = -0.65f..0.65f,
+                        colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan)
+                    )
+                    Slider(
+                        value = scene.compareCardOffsetY.coerceIn(-0.75f, 0.55f),
+                        onValueChange = { onUpdateScene(scene.copy(compareCardOffsetY = it)) },
+                        valueRange = -0.75f..0.55f,
+                        colors = SliderDefaults.colors(thumbColor = RouteAmber, activeTrackColor = RouteAmber)
+                    )
+                }
+            }
+
             val activeMetrics = scene.comparisonMetrics.ifEmpty { StatMetric.entries.toList() }
             Text("Comparison Metrics & Order (তীর দিয়ে ক্রম বদলান)", style = MaterialTheme.typography.labelMedium)
             activeMetrics.forEachIndexed { idx, metric ->
@@ -674,6 +1258,9 @@ internal fun SceneCompareAndTacticalTab(
             }
         }
 
+        // Direct Manual Missile & Action Timing Controls right inside Compare/Tactical tab!
+        MissileAndActionTimingSection(scene = scene, onUpdateScene = onUpdateScene)
+
         InspectorToggleRow(
             label = "Ground Crater & Fire Impact (গর্ত ও আগুন)",
             checked = scene.impactCraterFire,
@@ -719,6 +1306,27 @@ internal fun SceneCompareAndTacticalTab(
                 valueRange = 100f..8000f,
                 colors = SliderDefaults.colors(thumbColor = BeatCoral, activeTrackColor = BeatCoral)
             )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = scene.rangeRing.showBadge,
+                    onClick = { onUpdateScene(scene.copy(rangeRing = scene.rangeRing.copy(showBadge = !scene.rangeRing.showBadge))) },
+                    label = { Text("KM Badge", style = MaterialTheme.typography.labelSmall) }
+                )
+                FilterChip(
+                    selected = scene.rangeRing.showBadgeBg,
+                    onClick = { onUpdateScene(scene.copy(rangeRing = scene.rangeRing.copy(showBadgeBg = !scene.rangeRing.showBadgeBg))) },
+                    label = { Text("Badge Box", style = MaterialTheme.typography.labelSmall) }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onMoveTargetOnMap(DragOverlayTarget.Fixed.RANGE_BADGE) },
+                    leadingIcon = { Icon(Icons.Default.OpenWith, "Move Range Badge", modifier = Modifier.size(14.dp)) },
+                    label = { Text("Move Badge", style = MaterialTheme.typography.labelSmall) }
+                )
+            }
         }
 
         HorizontalDivider(color = StrokeSubtle)

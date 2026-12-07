@@ -184,9 +184,27 @@ class SoundEffectsEngine {
             actionStartFraction: Float,
             actionEndFraction: Float
         ): Float {
-            val start = actionStartFraction.coerceIn(0f, 0.75f)
-            val end = actionEndFraction.coerceIn((start + 0.15f).coerceAtMost(1f), 1.0f)
-            return ((rawProgress - start) / (end - start).coerceAtLeast(0.10f)).coerceIn(0f, 1f)
+            val start = actionStartFraction.coerceIn(0f, 0.88f)
+            val end = actionEndFraction.coerceIn((start + 0.08f).coerceAtMost(1f), 1.0f)
+            return ((rawProgress - start) / (end - start).coerceAtLeast(0.08f)).coerceIn(0f, 1f)
+        }
+
+        /**
+         * Shared per-missile launch delay fraction inside [0.0..0.85] used identically
+         * by both MapCanvasRenderer and SoundEffectsEngine.
+         */
+        fun computeMissileLaunchDelay(
+            scene: AnimationScene,
+            index: Int,
+            count: Int
+        ): Float {
+            val custom = scene.missileCustomLaunchFractions.getOrNull(index)
+            if (custom != null) return custom.coerceIn(0f, 0.85f)
+            return when (scene.launchPattern) {
+                LaunchPattern.SIMULTANEOUS -> (index % 3) * 0.015f
+                LaunchPattern.SEQUENTIAL -> if (count <= 1) 0f else (index.toFloat() / (count - 1)) * 0.36f
+                LaunchPattern.SINGLE -> 0f
+            }
         }
 
         /**
@@ -197,20 +215,20 @@ class SoundEffectsEngine {
             sceneStartMs: Long
         ): List<MissileSchedule> {
             val count = scene.missileCount.coerceIn(1, 30)
-            val startFrac = scene.actionStartFraction.coerceIn(0f, 0.75f)
-            val endFrac = scene.actionEndFraction.coerceIn((startFrac + 0.15f).coerceAtMost(1f), 1.0f)
-            val transMs = scene.transitionMs.coerceIn(300L, scene.durationMs)
-            val winStartMs = sceneStartMs + (transMs * startFrac).toLong()
-            val winSpanMs = (transMs * (endFrac - startFrac)).toLong().coerceAtLeast(250L)
+            val startFrac = scene.actionStartFraction.coerceIn(0f, 0.88f)
+            val endFrac = scene.actionEndFraction.coerceIn((startFrac + 0.08f).coerceAtMost(1f), 1.0f)
+            val timingBaseMs = if (scene.actionFullClipTiming) {
+                scene.durationMs.coerceAtLeast(300L)
+            } else {
+                scene.transitionMs.coerceIn(300L, scene.durationMs)
+            }
+            val winStartMs = sceneStartMs + (timingBaseMs * startFrac).toLong()
+            val winSpanMs = (timingBaseMs * (endFrac - startFrac)).toLong().coerceAtLeast(250L)
             val speedMult = scene.actionSpeed.multiplier.coerceAtLeast(0.25f)
 
             return (0 until count).map { k ->
-                val startDelay = when (scene.launchPattern) {
-                    LaunchPattern.SIMULTANEOUS -> (k % 3) * 0.015f
-                    LaunchPattern.SEQUENTIAL -> if (count <= 1) 0f else (k.toFloat() / (count - 1)) * 0.36f
-                    LaunchPattern.SINGLE -> 0f
-                }
-                val flightWindow = (0.76f - startDelay * 0.35f).coerceIn(0.36f, 0.76f)
+                val startDelay = computeMissileLaunchDelay(scene, k, count)
+                val flightWindow = (0.76f - startDelay * 0.35f).coerceIn(0.28f, 0.76f)
                 // speedScaled == startDelay  =>  winT = startDelay / speedMult
                 val launchWinT = (startDelay / speedMult).coerceIn(0f, 1f)
                 // localProg == flightWindow => speedScaled = startDelay + flightWindow * (1 - startDelay)
@@ -264,11 +282,11 @@ class SoundEffectsEngine {
                 }
 
                 val resolvedStyle = resolveEffectiveSfxStyle(scene)
-                val transMs = scene.transitionMs.coerceIn(300L, sceneDur)
-                val startFrac = scene.actionStartFraction.coerceIn(0f, 0.75f)
-                val endFrac = scene.actionEndFraction.coerceIn((startFrac + 0.15f).coerceAtMost(1f), 1.0f)
-                val actionStartMs = sceneStart + (transMs * startFrac).toLong()
-                val actionEndMs = sceneStart + (transMs * endFrac).toLong()
+                val timingBaseMs = if (scene.actionFullClipTiming) sceneDur else scene.transitionMs.coerceIn(300L, sceneDur)
+                val startFrac = scene.actionStartFraction.coerceIn(0f, 0.88f)
+                val endFrac = scene.actionEndFraction.coerceIn((startFrac + 0.08f).coerceAtMost(1f), 1.0f)
+                val actionStartMs = sceneStart + (timingBaseMs * startFrac).toLong()
+                val actionEndMs = sceneStart + (timingBaseMs * endFrac).toLong()
                 val actionSpanMs = (actionEndMs - actionStartMs).coerceAtLeast(320L)
 
                 when (resolvedStyle) {

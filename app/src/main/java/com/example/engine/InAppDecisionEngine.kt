@@ -163,6 +163,16 @@ object InAppDecisionEngine {
         "কাউন্টার", "মিটার", "গণনা", "লাইভ", "ডাটা", "ডেটা", "বাড়তে", "বাড়তে", "থাকুক", "গুনতে",
         "ফ্লো", "অ্যারো", "এ্যারো", "ভক্স", "চওড়া", "চওড়া", "করিডোর",
         "ভাসিয়ে", "ভাসিয়ে", "ভেসে", "উঠবে", "উঠ", "তুলে", "ভাসমান", "ভাস", "পপ", "আউট", "জয়", "জয়", "অথবা",
+        "উপকূল", "উপকূলে", "উপকূলীয়", "উপকূলীয়", "উপকূলবর্তী", "ঘেঁষে", "গড়ে", "গড়ে", "ওঠা", "উঠেছিল",
+        "অঞ্চল", "অঞ্চলটি", "অঞ্চলে", "ছিল", "পূর্ব", "পশ্চিম", "পশ্চিমের", "পূর্বের", "প্রাচ্য", "পাশ্চাত্য",
+        "গুরুত্বপূর্ণ", "সংযোগস্থল", "সংযোগ", "মিলনস্থল", "কেন্দ্রস্থল", "সেতুবন্ধন", "প্রবেশদ্বার", "মোহনা",
+        "পথের", "বাণিজ্যের", "বাণিজ্যিক", "ব্যবসা", "সওদাগরি", "নৌবাণিজ্য", "সমুদ্রপথ", "সমুদ্রপথে", "জলপথ", "স্থলপথ",
+        "রেশম", "সিল্ক", "মসলা", "পণ্য", "কার্গো", "রপ্তানি", "আমদানি", "ঐতিহাসিক", "প্রাচীন", "সভ্যতা",
+        "সাম্রাজ্য", "শিক্ষামূলক", "এডুকেশন", "পাঠ", "জানুন", "ভৌগোলিক", "ভূগোল", "কাহিনী", "কাহিনি", "গল্প",
+        "কৌশলগত", "অবস্থান", "তীরে", "বন্দর", "সমুদ্র",
+        "coast", "coastal", "shore", "shoreline", "junction", "crossroads", "corridor", "maritime",
+        "trade", "commerce", "merchant", "cargo", "historical", "documentary", "educational", "ancient",
+        "civilization", "empire", "geography", "explained", "strategic", "gateway", "bridge", "east", "west",
         "angle", "tilt", "bearing", "overhead", "top-down", "degree", "degrees", "right", "left", "behind", "reverse", "diagonal", "multicolor", "different", "smoothly", "smooth"
     )
 
@@ -1116,6 +1126,24 @@ object InAppDecisionEngine {
                             )
                         }
                         addedNewContent = true
+                    } else if (BrainLexicon.isEducationalTradeCorridorClause(cLower)) {
+                        val tradeScenes = buildEducationalTradeCorridorScenes(
+                            rawClause = clause,
+                            clauseLower = cLower,
+                            explicitPlaces = clausePlaces,
+                            requestedDurationMs = clauseDuration,
+                            clauseStyle = clauseStyle,
+                            clauseColor = clauseColor,
+                            clauseTilt = clauseTilt,
+                            clauseSpeed = clauseSpeed,
+                            clauseDim = clauseDim,
+                            inferredStyle = inferredStyle,
+                            inferredEasing = inferredEasing,
+                            overlays = overlays,
+                            extraPlaces = extraPlaces
+                        )
+                        builtScenes.addAll(tradeScenes)
+                        addedNewContent = true
                     } else if (clausePlaces.isNotEmpty()) {
                         val baseDur = (requestedClauseDur / clausePlaces.size).coerceIn(1_000L, 3_600_000L)
                         val remainderMs = (requestedClauseDur - baseDur * clausePlaces.size).coerceAtLeast(0L)
@@ -1192,6 +1220,24 @@ object InAppDecisionEngine {
                         }
                         addedNewContent = true
                     }
+                } else if (BrainLexicon.isEducationalTradeCorridorClause(cLower)) {
+                    val tradeScenes = buildEducationalTradeCorridorScenes(
+                        rawClause = clause,
+                        clauseLower = cLower,
+                        explicitPlaces = emptyList(),
+                        requestedDurationMs = clauseDuration,
+                        clauseStyle = clauseStyle,
+                        clauseColor = clauseColor,
+                        clauseTilt = if (clauseFocusMode == CameraFocusMode.ZOOM_OUT_RESET) 0f else inferTiltDegrees(cLower, inferredTilt),
+                        clauseSpeed = clauseSpeed,
+                        clauseDim = clauseDim,
+                        inferredStyle = inferredStyle,
+                        inferredEasing = inferredEasing,
+                        overlays = overlays,
+                        extraPlaces = extraPlaces
+                    )
+                    builtScenes.addAll(tradeScenes)
+                    addedNewContent = true
                 }
             }
         }
@@ -1441,6 +1487,24 @@ object InAppDecisionEngine {
                         defaultAccent = inferredStyle.accentHex
                     )
                 )
+            } else if (BrainLexicon.isEducationalTradeCorridorClause(lower)) {
+                builtScenes.addAll(
+                    buildEducationalTradeCorridorScenes(
+                        rawClause = singleClause,
+                        clauseLower = lower,
+                        explicitPlaces = extractedStops,
+                        requestedDurationMs = explicitDurationMs,
+                        clauseStyle = null,
+                        clauseColor = singleColor,
+                        clauseTilt = singleTilt,
+                        clauseSpeed = singleSpeed,
+                        clauseDim = singleDim,
+                        inferredStyle = inferredStyle,
+                        inferredEasing = inferredEasing,
+                        overlays = singleOverlays,
+                        extraPlaces = extraPlaces
+                    )
+                )
             } else {
                 val finalStops = when {
                     extractedStops.size >= 2 -> extractedStops
@@ -1623,6 +1687,8 @@ object InAppDecisionEngine {
                     val right = chunk.substring(m.range.last + 1).trim()
                     val leftLower = left.lowercase()
                     val rightLower = right.lowercase()
+                    val isDirectionalPair = (leftLower.endsWith("পূর্ব") || leftLower.endsWith("প্রাচ্য") || leftLower.endsWith("east")) &&
+                        (rightLower.startsWith("পশ্চিম") || rightLower.startsWith("পাশ্চাত্য") || rightLower.startsWith("west"))
                     val keepComparisonIntact = isComparisonStatsClause(chunkLower, emptyList()) &&
                         (extractOrderedPlacesSmart(right, mutableListOf(), emptyList()).isEmpty() ||
                             !isComparisonStatsClause(leftLower, emptyList()) ||
@@ -1635,7 +1701,8 @@ object InAppDecisionEngine {
                     val isOverlayAttachmentOnSameScene = !rightHasPlacesOrBlocs &&
                         !rightHasCameraChange &&
                         parseClauseOverlays(right, rightLower).hasAny()
-                    val splitForAction = !keepComparisonIntact &&
+                    val splitForAction = !isDirectionalPair &&
+                        !keepComparisonIntact &&
                         !isOverlayAttachmentOnSameScene &&
                         left.isNotBlank() &&
                         right.isNotBlank() &&
@@ -2340,6 +2407,155 @@ object InAppDecisionEngine {
         )
     }
 
+    private fun buildEducationalTradeCorridorScenes(
+        rawClause: String,
+        clauseLower: String,
+        explicitPlaces: List<PlaceEntry>,
+        requestedDurationMs: Long?,
+        clauseStyle: MapStyle?,
+        clauseColor: Int?,
+        clauseTilt: Float,
+        clauseSpeed: ActionSpeed,
+        clauseDim: Boolean,
+        inferredStyle: MapStyle,
+        inferredEasing: EasingCurve,
+        overlays: ClauseOverlays,
+        extraPlaces: List<PlaceEntry>
+    ): List<AnimationScene> {
+        val catalog = extraPlaces + WorldPlaces.allPlaces
+        fun findPlace(name: String): PlaceEntry? =
+            catalog.firstOrNull { it.nameEn.equals(name, ignoreCase = true) }
+
+        val isSilkRoad = BrainLexicon.silkRoadStems.any { clauseLower.contains(it) }
+        val isRedSeaFocus = explicitPlaces.any {
+            it.nameEn in setOf("Red Sea", "Suez Canal", "Bab el-Mandeb", "Jeddah", "Aden", "Egypt", "Saudi Arabia")
+        } || clauseLower.contains("লোহিত সাগর") || clauseLower.contains("red sea") ||
+            BrainLexicon.eastWestJunctionStems.any { clauseLower.contains(it) }
+        val isBayOfBengalFocus = explicitPlaces.any {
+            it.nameEn in setOf("Bay of Bengal", "Chattogram", "Bangladesh", "Kolkata", "Sonargaon", "Strait of Malacca")
+        }
+
+        val corridorStops: List<PlaceEntry> = when {
+            isSilkRoad && explicitPlaces.size < 3 -> listOfNotNull(
+                findPlace("Xi'an"),
+                findPlace("Samarkand"),
+                findPlace("Tehran"),
+                findPlace("Istanbul"),
+                findPlace("Venice")
+            )
+            explicitPlaces.size >= 2 -> explicitPlaces
+            isBayOfBengalFocus && explicitPlaces.size <= 1 -> listOfNotNull(
+                findPlace("Chattogram"),
+                findPlace("Bay of Bengal"),
+                findPlace("Calicut"),
+                findPlace("Strait of Malacca")
+            )
+            isRedSeaFocus -> listOfNotNull(
+                findPlace("Arabian Sea"),
+                findPlace("Bab el-Mandeb"),
+                findPlace("Red Sea"),
+                findPlace("Suez Canal"),
+                findPlace("Alexandria")
+            )
+            explicitPlaces.size == 1 -> {
+                val p = explicitPlaces.first()
+                listOfNotNull(p, findPlace("Red Sea"), findPlace("Suez Canal")).distinctBy { it.nameEn }
+            }
+            else -> listOfNotNull(
+                findPlace("Mumbai"),
+                findPlace("Bab el-Mandeb"),
+                findPlace("Red Sea"),
+                findPlace("Suez Canal"),
+                findPlace("Mediterranean Sea")
+            )
+        }.ifEmpty {
+            listOf(PlaceEntry("Red Sea", "লোহিত সাগর", "Middle East", 20.2802, 38.5126, 5.5f, "Sea"))
+        }
+
+        val vehicle = BrainLexicon.inferVehicleOrNull(clauseLower) ?: when {
+            isSilkRoad -> VehicleType.PEOPLE
+            BrainLexicon.isMaritimeTradeClause(clauseLower) || corridorStops.any { it.category in setOf("Sea", "Chokepoint", "Port") } -> VehicleType.SHIP
+            else -> VehicleType.SHIP
+        }
+        val trailStyle = when {
+            BrainLexicon.trailDashedStems.any { clauseLower.contains(it) } -> TrailLineStyle.DASHED
+            BrainLexicon.trailGlowStems.any { clauseLower.contains(it) } -> TrailLineStyle.GLOWING
+            else -> TrailLineStyle.FLOW_ARROW
+        }
+        val trailDir = if (BrainLexicon.eastWestJunctionStems.any { clauseLower.contains(it) } ||
+            BrainLexicon.directionRoundTripStems.any { clauseLower.contains(it) }
+        ) {
+            TrailDirection.ROUND_TRIP
+        } else {
+            TrailDirection.FORWARD
+        }
+
+        val documentaryCaption = overlays.lowerThird ?: BrainLexicon.extractDocumentaryCaption(rawClause)
+        val focalStop = corridorStops.firstOrNull { it.nameEn == "Red Sea" }
+            ?: corridorStops[corridorStops.size / 2]
+        val defaultTotalDur = requestedDurationMs ?: (corridorStops.size * 3_200L).coerceIn(9_000L, 24_000L)
+        val perDur = (defaultTotalDur / corridorStops.size.coerceAtLeast(1)).coerceIn(1_800L, 3_600_000L)
+        val remainder = (defaultTotalDur - perDur * corridorStops.size).coerceAtLeast(0L)
+        val accentCol = clauseColor ?: 0xFFFFB300.toInt()
+        val effectiveTilt = maxOf(18f, clauseTilt)
+        val resolvedStyle = clauseStyle ?: inferredStyle
+
+        return corridorStops.mapIndexed { idx, stop ->
+            val dur = if (idx == corridorStops.lastIndex) perDur + remainder else perDur
+            val sceneType = if (idx == 0) SceneType.FLY_TO_PLACE else SceneType.ROUTE_JOURNEY
+            val isFocal = stop.nameEn == focalStop.nameEn
+            val baseScene = AnimationScene(
+                sceneType = sceneType,
+                placeName = stop.nameEn,
+                subtitle = if (stop.nameBn != stop.nameEn) "${stop.nameBn} • বাণিজ্য ও ইতিহাস" else stop.country,
+                lat = stop.lat,
+                lon = stop.lon,
+                zoom = if (isFocal) minOf(stop.defaultZoom, 5.2f) else minOf(stop.defaultZoom, 6.2f),
+                bearing = if (idx % 2 == 1) 12f else -8f,
+                tiltDegrees = effectiveTilt,
+                durationMs = dur,
+                transitionMs = minOf(1_600L, (dur * 0.55f).toLong().coerceAtLeast(700L)),
+                transition = TransitionStyle.SMOOTH_GLIDE,
+                easingCurve = inferredEasing,
+                markerStyle = if (isFocal) MarkerStyle.RADAR_RING else MarkerStyle.BADGE_FLAG,
+                vehicleType = vehicle,
+                trailLineStyle = trailStyle,
+                trailDirection = trailDir,
+                actionSpeed = clauseSpeed,
+                dimSurroundings = clauseDim,
+                borderColorHex = accentCol,
+                kenBurnsDrift = true,
+                cinematicFrame = overlays.cinematicFrame || true,
+                lowerThirdText = documentaryCaption,
+                hookTitleText = if (idx == 0) (overlays.hookTitle ?: "${focalStop.nameBn} • East-West Trade Corridor") else overlays.hookTitle,
+                calloutOverlay = if (isFocal && overlays.calloutPair == null) {
+                    MapCalloutOverlay(
+                        text = if (isSilkRoad) "ঐতিহাসিক রেশম পথ" else "পূর্ব–পশ্চিম বাণিজ্য সংযোগস্থল",
+                        targetLat = stop.lat,
+                        targetLon = stop.lon,
+                        isAlert = false,
+                        colorHex = accentCol
+                    )
+                } else null,
+                mapStyleOverride = clauseStyle,
+                accentColorHex = resolvedStyle.accentHex
+            )
+            attachOverlays(
+                scene = baseScene,
+                overlays = overlays,
+                calloutLat = stop.lat,
+                calloutLon = stop.lon,
+                ringName = focalStop.nameEn,
+                ringLat = focalStop.lat,
+                ringLon = focalStop.lon,
+                overlayColor = clauseColor,
+                defaultAccent = resolvedStyle.accentHex,
+                attachRing = isFocal,
+                attachCallout = isFocal
+            )
+        }
+    }
+
     private fun attachOverlays(
         scene: AnimationScene,
         overlays: ClauseOverlays,
@@ -2551,11 +2767,20 @@ object InAppDecisionEngine {
                     for (candPhrase in phraseCandidates) {
                         matchResult = matchBestPlace(
                             phrase = candPhrase,
-                            allowFuzzy = windowSize == 1 || candPhrase.length >= 4,
+                            allowFuzzy = false,
                             extraPlaces = extraPlaces
                         )
-                        if (matchResult != null && !matchResult.second) break
                         if (matchResult != null) break
+                    }
+                    if (matchResult == null) {
+                        for (candPhrase in phraseCandidates) {
+                            matchResult = matchBestPlace(
+                                phrase = candPhrase,
+                                allowFuzzy = windowSize == 1 || candPhrase.length >= 4,
+                                extraPlaces = extraPlaces
+                            )
+                            if (matchResult != null) break
+                        }
                     }
                     if (matchResult != null) {
                         val (place, wasCorrected) = matchResult
@@ -3078,6 +3303,7 @@ object InAppDecisionEngine {
             if (BrainLexicon.isMarkCountryClause(lower)) score += 8
             if (inferColorHex(lower, learnedRules) != null) score += 8
             if (inferMapStyleOrNull(lower) != null) score += 6
+            if (BrainLexicon.isEducationalTradeCorridorClause(lower)) score += 12
             if (lower.contains("রাজধানী") || lower.contains("capital")) score += 8
 
             if (score > bestScore) {

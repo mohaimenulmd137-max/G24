@@ -125,7 +125,11 @@ class RealMapTileEngine(context: Context) {
             sampleTimes.add((i.toLong() * totalMs) / stepCount)
         }
 
-        val rendererZoomBoost = if (maxOf(targetWidth, targetHeight) >= 2200f || tileZoomBoost > 0) 1 else 0
+        val rendererZoomBoost = when {
+            tileZoomBoost > 0 -> tileZoomBoost.coerceIn(1, 2)
+            maxOf(targetWidth, targetHeight) >= 2200f -> 1
+            else -> 0
+        }
 
         for (tMs in sampleTimes) {
             val (_, activeScene, _) = cameraSampler.findSceneAt(project, tMs)

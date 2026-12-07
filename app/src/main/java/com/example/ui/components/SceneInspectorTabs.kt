@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.EditLocationAlt
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,6 +56,7 @@ import com.example.data.GeopoliticalBlocsCatalog
 import com.example.model.ActionSpeed
 import com.example.model.AnimationScene
 import com.example.model.CameraFocusMode
+import com.example.model.DragOverlayTarget
 import com.example.model.EasingCurve
 import com.example.model.HighlightStyle
 import com.example.model.MapStyle
@@ -70,7 +72,6 @@ import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.TelemetryCyan
-import com.example.viewmodel.DragLabelTarget
 import com.example.viewmodel.PlacePickerPurpose
 import com.example.viewmodel.PreviewInteractionMode
 
@@ -78,14 +79,16 @@ import com.example.viewmodel.PreviewInteractionMode
 fun SceneInspectorTabs(
     scene: AnimationScene,
     showCoordinatesHud: Boolean,
+    showCompass: Boolean,
     previewInteractionMode: PreviewInteractionMode,
-    dragLabelTarget: DragLabelTarget,
+    dragLabelTarget: DragOverlayTarget,
     isSnappingRoad: Boolean,
     onUpdateScene: (AnimationScene) -> Unit,
     onToggleHud: () -> Unit,
+    onToggleCompass: () -> Unit,
     onSetSceneMinSec: (sceneId: String, minutes: Int, seconds: Int) -> Unit,
     onSetInteractionMode: (PreviewInteractionMode) -> Unit,
-    onSetDragTarget: (DragLabelTarget) -> Unit,
+    onSetDragTarget: (DragOverlayTarget) -> Unit,
     onOpenPicker: (PlacePickerPurpose) -> Unit,
     onSnapRealRoad: () -> Unit,
     onCapturePreviewCamera: () -> Unit,
@@ -143,22 +146,33 @@ fun SceneInspectorTabs(
             scene = scene,
             onUpdateScene = onUpdateScene,
             onOpenPicker = onOpenPicker,
-            onLoadBloc = onLoadBloc
+            onLoadBloc = onLoadBloc,
+            onMoveCountryOnMap = { idx, name ->
+                onSetDragTarget(DragOverlayTarget.CountryLayer(idx, name))
+                onSetInteractionMode(PreviewInteractionMode.DRAG_LABEL)
+                activeInspectorTab = 3
+            }
         )
         3 -> SceneTextAndPositionTab(
             scene = scene,
             showCoordinatesHud = showCoordinatesHud,
+            showCompass = showCompass,
             previewInteractionMode = previewInteractionMode,
             dragLabelTarget = dragLabelTarget,
             onUpdateScene = onUpdateScene,
             onToggleHud = onToggleHud,
+            onToggleCompass = onToggleCompass,
             onSetInteractionMode = onSetInteractionMode,
             onSetDragTarget = onSetDragTarget
         )
         4 -> SceneCompareAndTacticalTab(
             scene = scene,
             onUpdateScene = onUpdateScene,
-            onOpenPicker = onOpenPicker
+            onOpenPicker = onOpenPicker,
+            onMoveTargetOnMap = { target ->
+                onSetDragTarget(target)
+                onSetInteractionMode(PreviewInteractionMode.DRAG_LABEL)
+            }
         )
     }
 
@@ -458,63 +472,8 @@ private fun TimeAndCameraTab(
             colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan)
         )
 
-        // Manual Action / Missile Launch Delay & Impact Timing Window
-        Surface(
-            color = StudioObsidian,
-            border = BorderStroke(1.dp, StrokeSubtle),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            val transSec = scene.transitionMs.coerceIn(300L, scene.durationMs) / 1000f
-            val startFrac = scene.actionStartFraction.coerceIn(0f, 0.75f)
-            val endFrac = scene.actionEndFraction.coerceIn((startFrac + 0.15f).coerceAtMost(1f), 1.0f)
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Action & Missile Timing (মিসাইল/অ্যাকশন সময়)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = RouteAmber
-                    )
-                    TextButton(
-                        onClick = { onUpdateScene(scene.copy(actionStartFraction = 0.0f, actionEndFraction = 0.88f)) }
-                    ) { Text("Reset", style = MaterialTheme.typography.labelSmall) }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Start / Launch Delay", style = MaterialTheme.typography.labelMedium)
-                    Text("${(startFrac * 100).toInt()}% (${"%.1f".format(transSec * startFrac)}s)", style = MaterialTheme.typography.labelSmall, color = TelemetryCyan)
-                }
-                Slider(
-                    value = startFrac,
-                    onValueChange = { v ->
-                        val s = v.coerceIn(0f, 0.70f)
-                        val e = maxOf(endFrac, (s + 0.15f).coerceAtMost(1.0f))
-                        onUpdateScene(scene.copy(actionStartFraction = s, actionEndFraction = e))
-                    },
-                    valueRange = 0f..0.70f,
-                    colors = SliderDefaults.colors(thumbColor = TelemetryCyan, activeTrackColor = TelemetryCyan),
-                    modifier = Modifier.testTag("action_start_slider")
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Finish / Impact Time", style = MaterialTheme.typography.labelMedium)
-                    Text("${(endFrac * 100).toInt()}% (${"%.1f".format(transSec * endFrac)}s)", style = MaterialTheme.typography.labelSmall, color = BeatCoral)
-                }
-                Slider(
-                    value = endFrac,
-                    onValueChange = { v ->
-                        val e = v.coerceIn(0.20f, 1.0f)
-                        val s = minOf(startFrac, (e - 0.15f).coerceAtLeast(0f))
-                        onUpdateScene(scene.copy(actionStartFraction = s, actionEndFraction = e))
-                    },
-                    valueRange = 0.20f..1.0f,
-                    colors = SliderDefaults.colors(thumbColor = BeatCoral, activeTrackColor = BeatCoral),
-                    modifier = Modifier.testTag("action_end_slider")
-                )
-            }
-        }
+        // Manual Action / Missile Launch Delay & Impact Timing Window (shared with Compare tab)
+        MissileAndActionTimingSection(scene = scene, onUpdateScene = onUpdateScene)
 
         FilledTonalButton(onClick = onCapturePreviewCamera, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.CameraAlt, "Save current map view camera", modifier = Modifier.size(16.dp))
@@ -600,7 +559,8 @@ private fun BordersAndBlocsTab(
     scene: AnimationScene,
     onUpdateScene: (AnimationScene) -> Unit,
     onOpenPicker: (PlacePickerPurpose) -> Unit,
-    onLoadBloc: (blocId: String) -> Unit
+    onLoadBloc: (blocId: String) -> Unit,
+    onMoveCountryOnMap: (idx: Int, countryName: String) -> Unit
 ) {
     val inkOptions = listOf(
         null to "Auto",
@@ -641,6 +601,19 @@ private fun BordersAndBlocsTab(
             }
         }
 
+        if (scene.highlightCountry != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Primary Highlight: ${scene.highlightCountry}", style = MaterialTheme.typography.labelMedium, color = RouteAmber)
+                TextButton(onClick = { onUpdateScene(scene.copy(highlightCountry = null)) }) {
+                    Text("Clear Primary", color = BeatCoral)
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -660,39 +633,12 @@ private fun BordersAndBlocsTab(
             onUpdateScene(scene.copy(countryPopOut3D = !scene.countryPopOut3D))
         }
 
-        Text("Highlighted Countries (${scene.extraHighlightCountries.size})", style = MaterialTheme.typography.titleSmall, color = TelemetryCyan)
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            scene.extraHighlightCountries.forEach { layer ->
-                FilterChip(
-                    selected = true,
-                    onClick = {
-                        val nextColor = when (layer.colorHex) {
-                            0xFFFF3B30.toInt() -> 0xFF2979FF.toInt()
-                            0xFF2979FF.toInt() -> 0xFF00E676.toInt()
-                            0xFF00E676.toInt() -> 0xFFFFD600.toInt()
-                            0xFFFFD600.toInt() -> 0xFFFF9100.toInt()
-                            else -> 0xFFFF3B30.toInt()
-                        }
-                        val updated = scene.extraHighlightCountries.map {
-                            if (it.countryName == layer.countryName) it.copy(colorHex = nextColor) else it
-                        }
-                        onUpdateScene(scene.copy(extraHighlightCountries = updated))
-                    },
-                    leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(Color(layer.colorHex))) },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = {
-                                onUpdateScene(scene.copy(extraHighlightCountries = scene.extraHighlightCountries.filterNot { it.countryName == layer.countryName }))
-                            },
-                            modifier = Modifier.size(18.dp)
-                        ) { Icon(Icons.Default.Close, "Remove ${layer.countryName}", modifier = Modifier.size(12.dp)) }
-                    },
-                    label = { Text(layer.countryName) }
-                )
-            }
+            Text("Countries (${scene.extraHighlightCountries.size}) — আলাদা সরান/ডিলিট", style = MaterialTheme.typography.titleSmall, color = TelemetryCyan)
             OutlinedButton(
                 onClick = { onOpenPicker(PlacePickerPurpose.ADD_EXTRA_COUNTRY) },
                 border = BorderStroke(1.dp, StrokeSubtle)
@@ -700,6 +646,102 @@ private fun BordersAndBlocsTab(
                 Icon(Icons.Default.Add, "Add country highlight", modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("+ Country")
+            }
+        }
+
+        scene.extraHighlightCountries.forEachIndexed { idx, layer ->
+            Surface(
+                color = StudioObsidian,
+                border = BorderStroke(1.dp, StrokeSubtle),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(layer.colorHex)))
+                            Spacer(Modifier.width(6.dp))
+                            Text(layer.labelOverride?.takeIf { it.isNotBlank() } ?: layer.countryName, style = MaterialTheme.typography.labelMedium)
+                        }
+                        IconButton(
+                            onClick = {
+                                val removedPrimary = if (scene.highlightCountry.equals(layer.countryName, ignoreCase = true)) null else scene.highlightCountry
+                                onUpdateScene(
+                                    scene.copy(
+                                        highlightCountry = removedPrimary,
+                                        extraHighlightCountries = scene.extraHighlightCountries.filterIndexed { i, _ -> i != idx }
+                                    )
+                                )
+                            },
+                            modifier = Modifier.size(34.dp).testTag("delete_country_layer_$idx")
+                        ) {
+                            Icon(Icons.Default.Close, "Remove ${layer.countryName}", tint = BeatCoral, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = true,
+                            onClick = {
+                                val nextColor = when (layer.colorHex) {
+                                    0xFFFF3B30.toInt() -> 0xFF2979FF.toInt()
+                                    0xFF2979FF.toInt() -> 0xFF00E676.toInt()
+                                    0xFF00E676.toInt() -> 0xFFFFD600.toInt()
+                                    0xFFFFD600.toInt() -> 0xFFFF9100.toInt()
+                                    0xFFFF9100.toInt() -> 0xFFE040FB.toInt()
+                                    else -> 0xFFFF3B30.toInt()
+                                }
+                                val updated = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                    if (i == idx) it.copy(colorHex = nextColor) else it
+                                }
+                                onUpdateScene(scene.copy(extraHighlightCountries = updated))
+                            },
+                            label = { Text("Color", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = layer.showBorder,
+                            onClick = {
+                                val updated = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                    if (i == idx) it.copy(showBorder = !it.showBorder) else it
+                                }
+                                onUpdateScene(scene.copy(extraHighlightCountries = updated))
+                            },
+                            label = { Text("Border", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = layer.showLabel,
+                            onClick = {
+                                val updated = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                    if (i == idx) it.copy(showLabel = !it.showLabel) else it
+                                }
+                                onUpdateScene(scene.copy(extraHighlightCountries = updated))
+                            },
+                            label = { Text("Label", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = layer.showLabelBoxBg,
+                            onClick = {
+                                val updated = scene.extraHighlightCountries.mapIndexed { i, it ->
+                                    if (i == idx) it.copy(showLabelBoxBg = !it.showLabelBoxBg) else it
+                                }
+                                onUpdateScene(scene.copy(extraHighlightCountries = updated))
+                            },
+                            label = { Text("Box", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = { onMoveCountryOnMap(idx, layer.countryName) },
+                            leadingIcon = { Icon(Icons.Default.OpenWith, "Move ${layer.countryName}", modifier = Modifier.size(13.dp)) },
+                            label = { Text("Move/Edit", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
             }
         }
 

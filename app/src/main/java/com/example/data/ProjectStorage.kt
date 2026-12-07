@@ -111,6 +111,13 @@ class ProjectStorage(private val context: Context) {
                     extraArr.put(JSONObject().apply {
                         put("countryName", layer.countryName)
                         put("colorHex", layer.colorHex)
+                        put("showBorder", layer.showBorder)
+                        put("showLabel", layer.showLabel)
+                        put("showLabelBoxBg", layer.showLabelBoxBg)
+                        if (layer.labelOverride != null) put("labelOverride", layer.labelOverride)
+                        put("offsetX", layer.offsetX.toDouble())
+                        put("offsetY", layer.offsetY.toDouble())
+                        put("labelScale", layer.labelScale.toDouble())
                     })
                 }
                 put("extraHighlightCountries", extraArr)
@@ -127,6 +134,11 @@ class ProjectStorage(private val context: Context) {
                         put("colorHex", u.colorHex)
                         put("unitCount", u.unitCount)
                         put("emergeFromMap", u.emergeFromMap)
+                        put("showBadge", u.showBadge)
+                        put("showBadgeBoxBg", u.showBadgeBoxBg)
+                        put("badgeOffsetX", u.badgeOffsetX.toDouble())
+                        put("badgeOffsetY", u.badgeOffsetY.toDouble())
+                        put("badgeScale", u.badgeScale.toDouble())
                     })
                 }
                 put("dualMarchUnits", marchArr)
@@ -146,6 +158,11 @@ class ProjectStorage(private val context: Context) {
                 put("impactCameraShake", s.impactCameraShake)
                 put("comparisonCountries", JSONArray(s.comparisonCountries))
                 put("comparisonMetrics", JSONArray(s.comparisonMetrics.map { it.name }))
+                put("showCompareCard", s.showCompareCard)
+                put("showCompareCardBg", s.showCompareCardBg)
+                put("compareCardOffsetX", s.compareCardOffsetX.toDouble())
+                put("compareCardOffsetY", s.compareCardOffsetY.toDouble())
+                put("compareCardScale", s.compareCardScale.toDouble())
                 if (s.startYear != null) put("startYear", s.startYear)
                 if (s.endYear != null) put("endYear", s.endYear)
                 s.calloutOverlay?.let { c ->
@@ -168,6 +185,10 @@ class ProjectStorage(private val context: Context) {
                         put("radiusKm", r.radiusKm)
                         put("colorHex", r.colorHex)
                         put("showRadarSweep", r.showRadarSweep)
+                        put("showBadge", r.showBadge)
+                        put("showBadgeBg", r.showBadgeBg)
+                        put("badgeOffsetX", r.badgeOffsetX.toDouble())
+                        put("badgeOffsetY", r.badgeOffsetY.toDouble())
                     })
                 }
                 if (s.blocBadgeTitle != null) put("blocBadgeTitle", s.blocBadgeTitle)
@@ -206,8 +227,14 @@ class ProjectStorage(private val context: Context) {
                 put("yearTickerOffsetY", s.yearTickerOffsetY.toDouble())
                 put("blocOffsetX", s.blocOffsetX.toDouble())
                 put("blocOffsetY", s.blocOffsetY.toDouble())
+                put("hudOffsetX", s.hudOffsetX.toDouble())
+                put("hudOffsetY", s.hudOffsetY.toDouble())
+                put("compassOffsetX", s.compassOffsetX.toDouble())
+                put("compassOffsetY", s.compassOffsetY.toDouble())
                 put("actionStartFraction", s.actionStartFraction.toDouble())
                 put("actionEndFraction", s.actionEndFraction.toDouble())
+                put("actionFullClipTiming", s.actionFullClipTiming)
+                put("missileCustomLaunchFractions", JSONArray(s.missileCustomLaunchFractions.map { it.toDouble() }))
                 put("sfxEnabled", s.sfxEnabled)
                 put("sfxVolume", s.sfxVolume.toDouble())
                 put("sfxStyleOverride", s.sfxStyleOverride.name)
@@ -268,7 +295,17 @@ class ProjectStorage(private val context: Context) {
             val extraLayers = (0 until extraArr.length()).mapNotNull { j ->
                 val objLayer = extraArr.optJSONObject(j) ?: return@mapNotNull null
                 val cname = objLayer.optString("countryName", "").ifBlank { return@mapNotNull null }
-                HighlightedCountryLayer(cname, objLayer.optInt("colorHex", 0xFF00E5FF.toInt()))
+                HighlightedCountryLayer(
+                    countryName = cname,
+                    colorHex = objLayer.optInt("colorHex", 0xFF00E5FF.toInt()),
+                    showBorder = objLayer.optBoolean("showBorder", true),
+                    showLabel = objLayer.optBoolean("showLabel", true),
+                    showLabelBoxBg = objLayer.optBoolean("showLabelBoxBg", true),
+                    labelOverride = objLayer.optString("labelOverride", "").ifBlank { null },
+                    offsetX = objLayer.optDouble("offsetX", 0.0).toFloat(),
+                    offsetY = objLayer.optDouble("offsetY", 0.0).toFloat(),
+                    labelScale = objLayer.optDouble("labelScale", 1.0).toFloat().coerceIn(0.6f, 2.0f)
+                )
             }
             val hasBorderColor = s.has("borderColorHex")
             val marchArr = s.optJSONArray("dualMarchUnits") ?: JSONArray()
@@ -287,7 +324,12 @@ class ProjectStorage(private val context: Context) {
                         .getOrDefault(VehicleType.ARMY),
                     colorHex = mu.optInt("colorHex", 0xFFFF3B30.toInt()),
                     unitCount = mu.optInt("unitCount", 5),
-                    emergeFromMap = mu.optBoolean("emergeFromMap", true)
+                    emergeFromMap = mu.optBoolean("emergeFromMap", true),
+                    showBadge = mu.optBoolean("showBadge", true),
+                    showBadgeBoxBg = mu.optBoolean("showBadgeBoxBg", true),
+                    badgeOffsetX = mu.optDouble("badgeOffsetX", 0.0).toFloat(),
+                    badgeOffsetY = mu.optDouble("badgeOffsetY", 0.0).toFloat(),
+                    badgeScale = mu.optDouble("badgeScale", 1.0).toFloat().coerceIn(0.6f, 2.0f)
                 )
             }
 
@@ -352,6 +394,11 @@ class ProjectStorage(private val context: Context) {
                             runCatching { StatMetric.valueOf(arr.optString(idx, "")) }.getOrNull()
                         }
                     },
+                    showCompareCard = s.optBoolean("showCompareCard", true),
+                    showCompareCardBg = s.optBoolean("showCompareCardBg", true),
+                    compareCardOffsetX = s.optDouble("compareCardOffsetX", 0.0).toFloat(),
+                    compareCardOffsetY = s.optDouble("compareCardOffsetY", 0.0).toFloat(),
+                    compareCardScale = s.optDouble("compareCardScale", 1.0).toFloat().coerceIn(0.6f, 1.5f),
                     startYear = if (s.has("startYear")) s.optInt("startYear") else null,
                     endYear = if (s.has("endYear")) s.optInt("endYear") else null,
                     calloutOverlay = s.optJSONObject("calloutOverlay")?.let { c ->
@@ -374,7 +421,11 @@ class ProjectStorage(private val context: Context) {
                             centerLon = r.optDouble("centerLon", 0.0),
                             radiusKm = r.optDouble("radiusKm", 1500.0),
                             colorHex = r.optInt("colorHex", 0xFFFF3B30.toInt()),
-                            showRadarSweep = r.optBoolean("showRadarSweep", true)
+                            showRadarSweep = r.optBoolean("showRadarSweep", true),
+                            showBadge = r.optBoolean("showBadge", true),
+                            showBadgeBg = r.optBoolean("showBadgeBg", true),
+                            badgeOffsetX = r.optDouble("badgeOffsetX", 0.0).toFloat(),
+                            badgeOffsetY = r.optDouble("badgeOffsetY", 0.0).toFloat()
                         )
                     },
                     blocBadgeTitle = s.optString("blocBadgeTitle", "").ifBlank { null },
@@ -412,8 +463,16 @@ class ProjectStorage(private val context: Context) {
                     yearTickerOffsetY = s.optDouble("yearTickerOffsetY", 0.0).toFloat(),
                     blocOffsetX = s.optDouble("blocOffsetX", 0.0).toFloat(),
                     blocOffsetY = s.optDouble("blocOffsetY", 0.0).toFloat(),
-                    actionStartFraction = s.optDouble("actionStartFraction", 0.0).toFloat().coerceIn(0f, 0.75f),
-                    actionEndFraction = s.optDouble("actionEndFraction", 0.88).toFloat().coerceIn(0.20f, 1.0f),
+                    hudOffsetX = s.optDouble("hudOffsetX", 0.0).toFloat(),
+                    hudOffsetY = s.optDouble("hudOffsetY", 0.0).toFloat(),
+                    compassOffsetX = s.optDouble("compassOffsetX", 0.0).toFloat(),
+                    compassOffsetY = s.optDouble("compassOffsetY", 0.0).toFloat(),
+                    actionStartFraction = s.optDouble("actionStartFraction", 0.0).toFloat().coerceIn(0f, 0.88f),
+                    actionEndFraction = s.optDouble("actionEndFraction", 0.88).toFloat().coerceIn(0.10f, 1.0f),
+                    actionFullClipTiming = s.optBoolean("actionFullClipTiming", true),
+                    missileCustomLaunchFractions = (s.optJSONArray("missileCustomLaunchFractions") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).map { idx -> arr.optDouble(idx, 0.0).toFloat().coerceIn(0f, 0.85f) }
+                    },
                     sfxEnabled = s.optBoolean("sfxEnabled", true),
                     sfxVolume = s.optDouble("sfxVolume", 1.0).toFloat().coerceIn(0f, 1.5f),
                     sfxStyleOverride = runCatching {

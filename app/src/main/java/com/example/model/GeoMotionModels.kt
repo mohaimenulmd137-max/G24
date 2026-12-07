@@ -211,9 +211,42 @@ enum class SfxStyle(val displayName: String, val bengaliName: String) {
     QUIET("Mute Clip", "নিঃশব্দ")
 }
 
+sealed interface DragOverlayTarget {
+    val label: String
+
+    enum class Fixed(override val label: String) : DragOverlayTarget {
+        PLACE_LABEL("Main Place"),
+        COMPARE_CARD("Compare Card"),
+        CALLOUT("Callout"),
+        HOOK_TITLE("Hook Title"),
+        LOWER_THIRD("Lower-Third"),
+        STAT_COUNTER("Counter"),
+        YEAR_TICKER("Year Ticker"),
+        BLOC_BADGE("Bloc Badge"),
+        RANGE_BADGE("Range Badge"),
+        HUD_BAR("HUD Bar"),
+        COMPASS("Compass")
+    }
+
+    data class CountryLayer(val index: Int, val countryName: String) : DragOverlayTarget {
+        override val label: String get() = countryName
+    }
+
+    data class MarchForceBadge(val index: Int, val forceName: String) : DragOverlayTarget {
+        override val label: String get() = "$forceName Force"
+    }
+}
+
 data class HighlightedCountryLayer(
     val countryName: String,
-    val colorHex: Int
+    val colorHex: Int,
+    val showBorder: Boolean = true,
+    val showLabel: Boolean = true,
+    val showLabelBoxBg: Boolean = true,
+    val labelOverride: String? = null,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val labelScale: Float = 1.0f
 )
 
 data class MarchingUnitLayer(
@@ -226,7 +259,12 @@ data class MarchingUnitLayer(
     val vehicleType: VehicleType = VehicleType.ARMY,
     val colorHex: Int = 0xFFFF3B30.toInt(),
     val unitCount: Int = 5,
-    val emergeFromMap: Boolean = true
+    val emergeFromMap: Boolean = true,
+    val showBadge: Boolean = true,
+    val showBadgeBoxBg: Boolean = true,
+    val badgeOffsetX: Float = 0f,
+    val badgeOffsetY: Float = 0f,
+    val badgeScale: Float = 1.0f
 )
 
 data class RouteWaypoint(
@@ -252,7 +290,11 @@ data class RangeRingOverlay(
     val centerLon: Double,
     val radiusKm: Double,
     val colorHex: Int = 0xFFFF3B30.toInt(),
-    val showRadarSweep: Boolean = true
+    val showRadarSweep: Boolean = true,
+    val showBadge: Boolean = true,
+    val showBadgeBg: Boolean = true,
+    val badgeOffsetX: Float = 0f,
+    val badgeOffsetY: Float = 0f
 )
 
 data class StatCounterOverlay(
@@ -308,6 +350,11 @@ data class AnimationScene(
     // Country Comparison & Stats Feature
     val comparisonCountries: List<String> = emptyList(),
     val comparisonMetrics: List<StatMetric> = emptyList(),
+    val showCompareCard: Boolean = true,
+    val showCompareCardBg: Boolean = true,
+    val compareCardOffsetX: Float = 0f,
+    val compareCardOffsetY: Float = 0f,
+    val compareCardScale: Float = 1.0f,
     // YouTube Pro Overlays (Year Ticker, Callout/Alert, Missile Range/Radar, Alliance Blocs, Hook & Lower-Third)
     val startYear: Int? = null,
     val endYear: Int? = null,
@@ -340,9 +387,15 @@ data class AnimationScene(
     val yearTickerOffsetY: Float = 0f,
     val blocOffsetX: Float = 0f,
     val blocOffsetY: Float = 0f,
-    // Manual Per-Action Start/End Timing (0.0 .. 1.0 of clip/transition window)
+    val hudOffsetX: Float = 0f,
+    val hudOffsetY: Float = 0f,
+    val compassOffsetX: Float = 0f,
+    val compassOffsetY: Float = 0f,
+    // Manual Per-Action & Per-Missile Start/End Timing (0.0 .. 1.0 of full clip duration or transition)
     val actionStartFraction: Float = 0.0f,
     val actionEndFraction: Float = 0.88f,
+    val actionFullClipTiming: Boolean = true,
+    val missileCustomLaunchFractions: List<Float> = emptyList(),
     // Per-Clip Sound VFX Overrides
     val sfxEnabled: Boolean = true,
     val sfxVolume: Float = 1.0f,
@@ -439,3 +492,51 @@ fun formatDurationHms(ms: Long): String {
         "%02d:%02d".format(mins, secs)
     }
 }
+
+fun collectAvailableDragTargets(
+    scene: AnimationScene?,
+    showCoordinatesHud: Boolean = true,
+    showCompass: Boolean = true
+): List<DragOverlayTarget> = buildList {
+    if (scene != null) {
+        val primaryPinShown = scene.sceneType != SceneType.TEXT_TITLE_CARD &&
+            scene.sceneType != SceneType.COUNTRY_COMPARISON &&
+            scene.dualMarchUnits.isEmpty() &&
+            scene.blocBadgeTitle == null
+        if (primaryPinShown && scene.showPlaceLabel) {
+            add(DragOverlayTarget.Fixed.PLACE_LABEL)
+        }
+        scene.extraHighlightCountries.forEachIndexed { idx, layer ->
+            val alreadyPrimary = primaryPinShown && scene.showPlaceLabel &&
+                layer.countryName.equals(scene.placeName, ignoreCase = true) &&
+                layer.offsetX == 0f && layer.offsetY == 0f && layer.labelOverride == null
+            if (layer.showLabel && !alreadyPrimary) {
+                add(DragOverlayTarget.CountryLayer(idx, layer.countryName))
+            }
+        }
+        scene.dualMarchUnits.forEachIndexed { idx, unit ->
+            if (unit.showBadge) {
+                add(DragOverlayTarget.MarchForceBadge(idx, unit.originName))
+            }
+        }
+        if (scene.sceneType == SceneType.COUNTRY_COMPARISON &&
+            scene.comparisonCountries.isNotEmpty() &&
+            scene.showCompareCard
+        ) {
+            add(DragOverlayTarget.Fixed.COMPARE_CARD)
+        }
+        if (scene.calloutOverlay != null) add(DragOverlayTarget.Fixed.CALLOUT)
+        if (scene.hookTitleText != null) add(DragOverlayTarget.Fixed.HOOK_TITLE)
+        if (scene.lowerThirdText != null) add(DragOverlayTarget.Fixed.LOWER_THIRD)
+        if (scene.statCounter != null) add(DragOverlayTarget.Fixed.STAT_COUNTER)
+        if (scene.startYear != null) add(DragOverlayTarget.Fixed.YEAR_TICKER)
+        if (scene.blocBadgeTitle != null) add(DragOverlayTarget.Fixed.BLOC_BADGE)
+        if (scene.rangeRing?.showBadge == true) add(DragOverlayTarget.Fixed.RANGE_BADGE)
+    }
+    if (showCoordinatesHud) add(DragOverlayTarget.Fixed.HUD_BAR)
+    if (showCompass) add(DragOverlayTarget.Fixed.COMPASS)
+    if (isEmpty()) {
+        add(DragOverlayTarget.Fixed.PLACE_LABEL)
+    }
+}
+

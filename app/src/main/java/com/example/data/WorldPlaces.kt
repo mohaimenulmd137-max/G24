@@ -340,7 +340,22 @@ object WorldPlaces {
         PlaceEntry("Crimea", "ক্রিমিয়া", "Eurasia", 45.3453, 34.4997, 7.2f, "Hotspot", listOf("crimea", "ক্রিমিয়া")),
         PlaceEntry("Gaza", "গাজা", "Palestine", 31.3547, 34.3088, 9.8f, "Hotspot", listOf("gaza strip", "গাজা উপত্যকা")),
         PlaceEntry("Chabahar Port", "চাবাহার বন্দর", "Iran", 25.2919, 60.6430, 8.5f, "Port", listOf("chabahar", "চাবাহার")),
-        PlaceEntry("Gwadar Port", "গোয়াদর বন্দর", "Pakistan", 25.1216, 62.3254, 8.5f, "Port", listOf("gwadar", "গোয়াদর"))
+        PlaceEntry("Gwadar Port", "গোয়াদর বন্দর", "Pakistan", 25.1216, 62.3254, 8.5f, "Port", listOf("gwadar", "গোয়াদর")),
+
+        // === MAJOR SEAS, OCEANS & HISTORICAL EAST-WEST TRADE CORRIDOR HUBS ===
+        PlaceEntry("Arabian Sea", "আরব সাগর", "Indian Ocean", 16.0000, 64.0000, 4.4f, "Sea", listOf("arabian sea", "আরব সাগর", "আরব সাগরে")),
+        PlaceEntry("Indian Ocean", "ভারত মহাসাগর", "Global", -6.0000, 76.0000, 3.2f, "Sea", listOf("indian ocean", "ভারত মহাসাগর", "ভারত মহাসাগরে")),
+        PlaceEntry("Bay of Bengal", "বঙ্গোপসাগর", "South Asia", 14.5000, 88.5000, 4.8f, "Sea", listOf("bay of bengal", "বঙ্গোপসাগর", "বঙ্গোপসাগরে", "বঙ্গ সাগর")),
+        PlaceEntry("Mediterranean Sea", "ভূমধ্যসাগর", "Eurasia/Africa", 35.0000, 18.0000, 4.2f, "Sea", listOf("mediterranean", "mediterranean sea", "ভূমধ্যসাগর", "ভূমধ্য সাগর")),
+        PlaceEntry("Strait of Gibraltar", "জিব্রাল্টার প্রণালী", "Mediterranean", 35.9667, -5.5000, 7.2f, "Chokepoint", listOf("gibraltar", "জিব্রাল্টার", "জিব্রাল্টার প্রণালি")),
+        PlaceEntry("Bosporus Strait", "বসফরাস প্রণালী", "Turkey", 41.1194, 29.0753, 8.2f, "Chokepoint", listOf("bosporus", "bosphorus", "বসফরাস", "বসফরাস প্রণালি")),
+        PlaceEntry("Port Said", "পোর্ট সাইদ", "Egypt", 31.2653, 32.3019, 8.2f, "Port", listOf("port said", "পোর্ট সাঈদ", "পোর্ট সাইদ")),
+        PlaceEntry("Alexandria", "আলেকজান্দ্রিয়া", "Egypt", 31.2001, 29.9187, 8.5f, "Historic", listOf("alexandria", "আলেকজান্দ্রিয়া", "আলেকজান্দ্রিয়া")),
+        PlaceEntry("Jeddah", "জেদ্দা", "Saudi Arabia", 21.4858, 39.1925, 8.2f, "Port", listOf("jeddah", "jiddah", "জেদ্দা", "জেদ্দা বন্দর")),
+        PlaceEntry("Aden", "এডেন", "Yemen", 12.7855, 45.0187, 8.0f, "Port", listOf("aden", "port of aden", "এডেন", "এডেন বন্দর", "এডেন উপসাগর", "gulf of aden")),
+        PlaceEntry("Samarkand", "সমরকন্দ", "Uzbekistan", 39.6542, 66.9597, 6.8f, "Historic", listOf("samarkand", "সমরকন্দ", "সমরখন্দ")),
+        PlaceEntry("Xi'an", "শিয়ান", "China", 34.3416, 108.9398, 6.2f, "Historic", listOf("xian", "xi'an", "changan", "শিয়ান", "শিআন")),
+        PlaceEntry("Calicut", "কালিকট", "India", 11.2588, 75.7804, 7.8f, "Port", listOf("calicut", "kozhikode", "কালিকট", "মালাবার", "malabar"))
     )
 
     fun searchPlaces(

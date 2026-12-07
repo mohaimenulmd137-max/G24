@@ -1,6 +1,10 @@
 package com.example.viewmodel
 
+import android.annotation.SuppressLint
 import android.app.Application
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,14 +16,18 @@ import com.example.data.WorldPlaces
 import com.example.engine.AdaptivePreferenceEngine
 import com.example.engine.AudioSyncEngine
 import com.example.engine.GeoNetworkHelper
+import com.example.engine.ImageExportRequest
+import com.example.engine.ImageExportUiState
 import com.example.engine.InAppDecisionEngine
 import com.example.engine.LocationTracker
 import com.example.engine.MapCanvasRenderer
+import com.example.engine.MapImageExporter
 import com.example.engine.RealMapTileEngine
 import com.example.engine.SoundEffectsEngine
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.DecisionReport
+import com.example.model.DragOverlayTarget
 import com.example.model.ExportResolution
 import com.example.model.ExportUiState
 import com.example.model.HighlightedCountryLayer
@@ -62,16 +70,6 @@ enum class PreviewInteractionMode(val label: String, val labelBn: String) {
     DRAG_LABEL("Drag Text", "লেখা সরান")
 }
 
-enum class DragLabelTarget(val label: String) {
-    PLACE_LABEL("Place Label"),
-    CALLOUT("Callout Badge"),
-    HOOK_TITLE("Hook Title"),
-    LOWER_THIRD("Lower-Third"),
-    STAT_COUNTER("Counter"),
-    YEAR_TICKER("Year Ticker"),
-    BLOC_BADGE("Bloc Badge")
-}
-
 enum class PlacePickerPurpose {
     ADD_PLACE_SCENE,
     ADD_COUNTRY_SCENE,
@@ -89,6 +87,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     val adaptiveMemory: StateFlow<AdaptivePreferenceEngine.AdaptiveMemorySnapshot> = adaptiveEngine.snapshot
     val tileEngine = RealMapTileEngine(application)
     val audioEngine = AudioSyncEngine(application)
+    val imageExporter = MapImageExporter(application, tileEngine)
     val soundEffectsEngine = SoundEffectsEngine()
     val locationTracker = LocationTracker(application)
     val renderer = MapCanvasRenderer(tileEngine)
@@ -123,6 +122,15 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     private val _audioBusy = MutableStateFlow(false)
     val audioBusy: StateFlow<Boolean> = _audioBusy.asStateFlow()
 
+    private val _isRecordingVoiceover = MutableStateFlow(false)
+    val isRecordingVoiceover: StateFlow<Boolean> = _isRecordingVoiceover.asStateFlow()
+
+    private val _voiceoverElapsedSec = MutableStateFlow(0)
+    val voiceoverElapsedSec: StateFlow<Int> = _voiceoverElapsedSec.asStateFlow()
+
+    private val _imageExportState = MutableStateFlow<ImageExportUiState>(ImageExportUiState.Idle)
+    val imageExportState: StateFlow<ImageExportUiState> = _imageExportState.asStateFlow()
+
     val exportState: StateFlow<ExportUiState> = ExportForegroundService.exportState
 
     private val _statusToast = MutableStateFlow<String?>(null)
@@ -134,8 +142,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     private val _previewInteractionMode = MutableStateFlow(PreviewInteractionMode.CAMERA)
     val previewInteractionMode: StateFlow<PreviewInteractionMode> = _previewInteractionMode.asStateFlow()
 
-    private val _dragLabelTarget = MutableStateFlow(DragLabelTarget.PLACE_LABEL)
-    val dragLabelTarget: StateFlow<DragLabelTarget> = _dragLabelTarget.asStateFlow()
+    private val _dragLabelTarget = MutableStateFlow<DragOverlayTarget>(DragOverlayTarget.Fixed.PLACE_LABEL)
+    val dragLabelTarget: StateFlow<DragOverlayTarget> = _dragLabelTarget.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -151,6 +159,9 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val undoStack = ArrayDeque<VideoProject>()
     private var playbackJob: Job? = null
+    private var voiceoverRecordJob: Job? = null
+    @Volatile
+    private var voiceoverStopSignal = false
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -496,8 +507,15 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun setDragLabelTarget(target: DragLabelTarget) {
+    fun setDragLabelTarget(target: DragOverlayTarget) {
         _dragLabelTarget.value = target
+    }
+
+    fun selectDragTargetAt(tapX: Float, tapY: Float) {
+        val hit = renderer.hitTestOverlay(tapX, tapY)
+        if (hit != null) {
+            _dragLabelTarget.value = hit
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -609,40 +627,87 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         val ndx = dxPx / viewportWidth
         val ndy = dyPx / viewportHeight
 
-        val updated = when (_dragLabelTarget.value) {
-            DragLabelTarget.PLACE_LABEL -> scene.copy(
-                labelOffsetX = (scene.labelOffsetX + ndx).coerceIn(-0.85f, 0.85f),
-                labelOffsetY = (scene.labelOffsetY + ndy).coerceIn(-0.85f, 0.85f)
-            )
-            DragLabelTarget.CALLOUT -> {
-                val cur = scene.calloutOverlay ?: return
-                scene.copy(
-                    calloutOverlay = cur.copy(
-                        offsetX = (cur.offsetX + ndx).coerceIn(-0.85f, 0.85f),
-                        offsetY = (cur.offsetY + ndy).coerceIn(-0.85f, 0.85f)
+        val updated = when (val target = _dragLabelTarget.value) {
+            is DragOverlayTarget.Fixed -> when (target) {
+                DragOverlayTarget.Fixed.PLACE_LABEL -> scene.copy(
+                    labelOffsetX = (scene.labelOffsetX + ndx).coerceIn(-0.85f, 0.85f),
+                    labelOffsetY = (scene.labelOffsetY + ndy).coerceIn(-0.85f, 0.85f)
+                )
+                DragOverlayTarget.Fixed.COMPARE_CARD -> scene.copy(
+                    compareCardOffsetX = (scene.compareCardOffsetX + ndx).coerceIn(-0.65f, 0.65f),
+                    compareCardOffsetY = (scene.compareCardOffsetY + ndy).coerceIn(-0.75f, 0.55f)
+                )
+                DragOverlayTarget.Fixed.CALLOUT -> {
+                    val cur = scene.calloutOverlay ?: return
+                    scene.copy(
+                        calloutOverlay = cur.copy(
+                            offsetX = (cur.offsetX + ndx).coerceIn(-0.85f, 0.85f),
+                            offsetY = (cur.offsetY + ndy).coerceIn(-0.85f, 0.85f)
+                        )
                     )
+                }
+                DragOverlayTarget.Fixed.HOOK_TITLE -> scene.copy(
+                    hookOffsetX = (scene.hookOffsetX + ndx).coerceIn(-0.6f, 0.6f),
+                    hookOffsetY = (scene.hookOffsetY + ndy).coerceIn(-0.4f, 0.75f)
+                )
+                DragOverlayTarget.Fixed.LOWER_THIRD -> scene.copy(
+                    lowerThirdOffsetX = (scene.lowerThirdOffsetX + ndx).coerceIn(-0.6f, 0.6f),
+                    lowerThirdOffsetY = (scene.lowerThirdOffsetY + ndy).coerceIn(-0.75f, 0.35f)
+                )
+                DragOverlayTarget.Fixed.STAT_COUNTER -> scene.copy(
+                    counterOffsetX = (scene.counterOffsetX + ndx).coerceIn(-0.75f, 0.65f),
+                    counterOffsetY = (scene.counterOffsetY + ndy).coerceIn(-0.45f, 0.65f)
+                )
+                DragOverlayTarget.Fixed.YEAR_TICKER -> scene.copy(
+                    yearTickerOffsetX = (scene.yearTickerOffsetX + ndx).coerceIn(-0.65f, 0.75f),
+                    yearTickerOffsetY = (scene.yearTickerOffsetY + ndy).coerceIn(-0.45f, 0.75f)
+                )
+                DragOverlayTarget.Fixed.BLOC_BADGE -> scene.copy(
+                    blocOffsetX = (scene.blocOffsetX + ndx).coerceIn(-0.65f, 0.75f),
+                    blocOffsetY = (scene.blocOffsetY + ndy).coerceIn(-0.45f, 0.75f)
+                )
+                DragOverlayTarget.Fixed.RANGE_BADGE -> {
+                    val cur = scene.rangeRing ?: return
+                    scene.copy(
+                        rangeRing = cur.copy(
+                            badgeOffsetX = (cur.badgeOffsetX + ndx).coerceIn(-0.75f, 0.75f),
+                            badgeOffsetY = (cur.badgeOffsetY + ndy).coerceIn(-0.75f, 0.75f)
+                        )
+                    )
+                }
+                DragOverlayTarget.Fixed.HUD_BAR -> scene.copy(
+                    hudOffsetX = (scene.hudOffsetX + ndx).coerceIn(-0.65f, 0.65f),
+                    hudOffsetY = (scene.hudOffsetY + ndy).coerceIn(-0.80f, 0.25f)
+                )
+                DragOverlayTarget.Fixed.COMPASS -> scene.copy(
+                    compassOffsetX = (scene.compassOffsetX + ndx).coerceIn(-0.85f, 0.25f),
+                    compassOffsetY = (scene.compassOffsetY + ndy).coerceIn(-0.25f, 0.85f)
                 )
             }
-            DragLabelTarget.HOOK_TITLE -> scene.copy(
-                hookOffsetX = (scene.hookOffsetX + ndx).coerceIn(-0.6f, 0.6f),
-                hookOffsetY = (scene.hookOffsetY + ndy).coerceIn(-0.4f, 0.75f)
-            )
-            DragLabelTarget.LOWER_THIRD -> scene.copy(
-                lowerThirdOffsetX = (scene.lowerThirdOffsetX + ndx).coerceIn(-0.6f, 0.6f),
-                lowerThirdOffsetY = (scene.lowerThirdOffsetY + ndy).coerceIn(-0.75f, 0.35f)
-            )
-            DragLabelTarget.STAT_COUNTER -> scene.copy(
-                counterOffsetX = (scene.counterOffsetX + ndx).coerceIn(-0.75f, 0.65f),
-                counterOffsetY = (scene.counterOffsetY + ndy).coerceIn(-0.45f, 0.65f)
-            )
-            DragLabelTarget.YEAR_TICKER -> scene.copy(
-                yearTickerOffsetX = (scene.yearTickerOffsetX + ndx).coerceIn(-0.65f, 0.75f),
-                yearTickerOffsetY = (scene.yearTickerOffsetY + ndy).coerceIn(-0.45f, 0.75f)
-            )
-            DragLabelTarget.BLOC_BADGE -> scene.copy(
-                blocOffsetX = (scene.blocOffsetX + ndx).coerceIn(-0.65f, 0.75f),
-                blocOffsetY = (scene.blocOffsetY + ndy).coerceIn(-0.45f, 0.75f)
-            )
+            is DragOverlayTarget.CountryLayer -> {
+                val list = scene.extraHighlightCountries.toMutableList()
+                val idx = target.index
+                if (idx !in list.indices) return
+                val cur = list[idx]
+                list[idx] = cur.copy(
+                    showLabel = true,
+                    offsetX = (cur.offsetX + ndx).coerceIn(-0.85f, 0.85f),
+                    offsetY = (cur.offsetY + ndy).coerceIn(-0.85f, 0.85f)
+                )
+                scene.copy(extraHighlightCountries = list)
+            }
+            is DragOverlayTarget.MarchForceBadge -> {
+                val list = scene.dualMarchUnits.toMutableList()
+                val idx = target.index
+                if (idx !in list.indices) return
+                val cur = list[idx]
+                list[idx] = cur.copy(
+                    showBadge = true,
+                    badgeOffsetX = (cur.badgeOffsetX + ndx).coerceIn(-0.85f, 0.85f),
+                    badgeOffsetY = (cur.badgeOffsetY + ndy).coerceIn(-0.85f, 0.85f)
+                )
+                scene.copy(dualMarchUnits = list)
+            }
         }
         val list = scenes.map { if (it.id == updated.id) updated else it }
         _project.value = _project.value.copy(scenes = list)
@@ -1270,6 +1335,128 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         ExportForegroundService.dismissState()
     }
 
+    fun exportLocationImage(request: ImageExportRequest) {
+        if (_imageExportState.value is ImageExportUiState.Rendering) return
+        pausePlayback()
+        _imageExportState.value = ImageExportUiState.Rendering(0.05f, "Starting 4K renderer...")
+        viewModelScope.launch {
+            try {
+                val result = imageExporter.exportHighResImage(
+                    baseProject = _project.value,
+                    timeMs = _currentTimeMs.value,
+                    request = request,
+                    onProgress = { progress, stage ->
+                        _imageExportState.value = ImageExportUiState.Rendering(progress, stage)
+                    }
+                )
+                _imageExportState.value = result
+            } catch (oom: OutOfMemoryError) {
+                _imageExportState.value = ImageExportUiState.Error("Memory limit reached at high resolution — try 2K QHD or JPEG.")
+            } catch (e: Exception) {
+                _imageExportState.value = ImageExportUiState.Error("Image export failed: ${e.localizedMessage ?: "Unknown error"}")
+            }
+        }
+    }
+
+    fun dismissImageExportDialog() {
+        if (_imageExportState.value !is ImageExportUiState.Rendering) {
+            _imageExportState.value = ImageExportUiState.Idle
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun toggleVoiceoverRecording() {
+        if (_isRecordingVoiceover.value) {
+            voiceoverStopSignal = true
+            return
+        }
+        pausePlayback()
+        val sampleRate = 22050
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4096)
+
+        val recorder = runCatching {
+            AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf * 2
+            )
+        }.getOrNull()
+
+        if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
+            runCatching { recorder?.release() }
+            _statusToast.value = "মাইক্রোফোন চালু করা যায়নি — পারমিশন চেক করুন"
+            return
+        }
+
+        voiceoverStopSignal = false
+        _isRecordingVoiceover.value = true
+        _voiceoverElapsedSec.value = 0
+
+        voiceoverRecordJob = viewModelScope.launch(Dispatchers.IO) {
+            val collected = ArrayList<Short>(sampleRate * 15)
+            val chunk = ShortArray(minBuf / 2)
+            val startMs = System.currentTimeMillis()
+            try {
+                recorder.startRecording()
+                while (!voiceoverStopSignal) {
+                    val read = recorder.read(chunk, 0, chunk.size)
+                    if (read > 0) {
+                        for (i in 0 until read) {
+                            collected.add(chunk[i])
+                        }
+                    }
+                    val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+                    _voiceoverElapsedSec.value = elapsedSec
+                    if (elapsedSec >= 300) {
+                        voiceoverStopSignal = true
+                    }
+                }
+            } finally {
+                runCatching { recorder.stop() }
+                runCatching { recorder.release() }
+            }
+
+            if (collected.size < sampleRate / 2) {
+                launch(Dispatchers.Main) {
+                    _isRecordingVoiceover.value = false
+                    _voiceoverElapsedSec.value = 0
+                    _statusToast.value = "ভয়েসওভার খুব ছোট ছিল — আবার চেষ্টা করুন"
+                }
+                return@launch
+            }
+
+            launch(Dispatchers.Main) {
+                _audioBusy.value = true
+                _isRecordingVoiceover.value = false
+            }
+            val pcmArray = ShortArray(collected.size) { collected[it] }
+            val secLabel = _voiceoverElapsedSec.value.coerceAtLeast(1)
+            val track = audioEngine.saveVoiceoverPcmToWav(
+                pcmSamples = pcmArray,
+                sampleRate = sampleRate,
+                displayName = "Voiceover (${secLabel}s Narration)"
+            )
+            launch(Dispatchers.Main) {
+                _project.value = _project.value.copy(
+                    audioTrack = track,
+                    musicVolume = 1.0f,
+                    lastModifiedMs = System.currentTimeMillis()
+                )
+                audioEngine.prepareAudio(track, 1.0f)
+                soundEffectsEngine.updateProject(_project.value)
+                persistCurrentProject()
+                _audioBusy.value = false
+                _statusToast.value = "ভয়েসওভার সেভ ও টাইমলাইনে যুক্ত হয়েছে (${secLabel}s)!"
+            }
+        }
+    }
+
     fun loadProject(project: VideoProject) {
         pausePlayback()
         _manualCamera.value = null
@@ -1335,6 +1522,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        voiceoverStopSignal = true
+        voiceoverRecordJob?.cancel()
         audioEngine.stopAndRelease()
         soundEffectsEngine.stopAndRelease()
         locationTracker.stopTracking()

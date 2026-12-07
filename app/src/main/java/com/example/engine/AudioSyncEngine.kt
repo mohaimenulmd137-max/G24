@@ -83,6 +83,33 @@ class AudioSyncEngine(private val context: Context) {
         )
     }
 
+    suspend fun saveVoiceoverPcmToWav(
+        pcmSamples: ShortArray,
+        sampleRate: Int,
+        displayName: String = "Voiceover_Narration"
+    ): AudioTrackInfo = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "audio").apply { mkdirs() }
+        val outFile = File(dir, "voiceover_${System.currentTimeMillis()}.wav")
+        val pcmBytes = ByteArray(pcmSamples.size * 2)
+        for (i in pcmSamples.indices) {
+            val s = pcmSamples[i].toInt()
+            pcmBytes[i * 2] = (s and 0xFF).toByte()
+            pcmBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+        }
+        FileOutputStream(outFile).use { fos ->
+            writeWavHeader(fos, pcmBytes.size, sampleRate, 1, 16)
+            fos.write(pcmBytes)
+        }
+        analyzeWavOrMediaFile(
+            id = UUID.randomUUID().toString(),
+            displayName = displayName,
+            file = outFile,
+            sourceUri = null,
+            isBuiltIn = false,
+            fallbackBpm = 100
+        )
+    }
+
     private fun analyzeWavOrMediaFile(
         id: String,
         displayName: String,

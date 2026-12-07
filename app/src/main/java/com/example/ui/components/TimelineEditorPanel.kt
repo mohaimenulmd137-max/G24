@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.AnimationScene
+import com.example.model.DragOverlayTarget
 import com.example.model.RouteStyle
 import com.example.model.SceneType
 import com.example.model.VideoProject
@@ -55,7 +56,6 @@ import com.example.ui.theme.StudioObsidian
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.TelemetryCyan
-import com.example.viewmodel.DragLabelTarget
 import com.example.viewmodel.PlacePickerPurpose
 import com.example.viewmodel.PreviewInteractionMode
 
@@ -64,7 +64,7 @@ fun TimelineEditorPanel(
     project: VideoProject,
     selectedSceneId: String?,
     previewInteractionMode: PreviewInteractionMode,
-    dragLabelTarget: DragLabelTarget,
+    dragLabelTarget: DragOverlayTarget,
     isSnappingRoad: Boolean,
     onSelectScene: (String) -> Unit,
     onAddPlaceSceneClick: (asCountryHighlight: Boolean) -> Unit,
@@ -76,7 +76,7 @@ fun TimelineEditorPanel(
     onDeleteScene: (String) -> Unit,
     onMoveScene: (Int, Int) -> Unit,
     onSetInteractionMode: (PreviewInteractionMode) -> Unit,
-    onSetDragTarget: (DragLabelTarget) -> Unit,
+    onSetDragTarget: (DragOverlayTarget) -> Unit,
     onOpenPickerForScene: (PlacePickerPurpose) -> Unit,
     onSnapRealRoad: (String) -> Unit,
     onCapturePreviewCamera: (String) -> Unit,
@@ -280,15 +280,23 @@ fun TimelineEditorPanel(
                         }
                     }
 
+                    // Unified All-Effects Manual Control Center ("সব ইফেক্ট ম্যানুয়াল কন্ট্রোল")
+                    ManualFxMasterDeck(
+                        scene = selectedScene,
+                        onUpdateScene = onUpdateScene
+                    )
+
                     // 5-Tab Full Manual Inspector (Route & Road | Time & Cam | Borders | Text & Pos | Compare)
                     SceneInspectorTabs(
                         scene = selectedScene,
                         showCoordinatesHud = project.showCoordinatesHud,
+                        showCompass = project.showCompass,
                         previewInteractionMode = previewInteractionMode,
                         dragLabelTarget = dragLabelTarget,
                         isSnappingRoad = isSnappingRoad,
                         onUpdateScene = onUpdateScene,
                         onToggleHud = onToggleHud,
+                        onToggleCompass = onToggleCompass,
                         onSetSceneMinSec = onSetSceneMinSec,
                         onSetInteractionMode = onSetInteractionMode,
                         onSetDragTarget = onSetDragTarget,

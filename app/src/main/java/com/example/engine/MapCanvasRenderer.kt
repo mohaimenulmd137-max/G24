@@ -18,9 +18,11 @@ import com.example.data.WorldAtlasData
 import com.example.model.ActionSpeed
 import com.example.model.AnimationScene
 import com.example.model.CameraFocusMode
+import com.example.model.DragOverlayTarget
 import com.example.model.EasingCurve
 import com.example.model.GpsPoint
 import com.example.model.HighlightStyle
+import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
 import com.example.model.MapStyle
@@ -102,6 +104,51 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         typeface = Typeface.MONOSPACE
     }
 
+    data class OverlayHitBox(
+        val target: DragOverlayTarget,
+        val rect: RectF
+    )
+
+    private val overlayHitBoxes = mutableListOf<OverlayHitBox>()
+
+    private fun recordHitBox(target: DragOverlayTarget, rect: RectF, matrix: Matrix? = null) {
+        val mapped = RectF(rect)
+        matrix?.mapRect(mapped)
+        overlayHitBoxes.add(OverlayHitBox(target, mapped))
+    }
+
+    fun hitTestOverlay(tapX: Float, tapY: Float, slopPx: Float = 26f): DragOverlayTarget? {
+        for (i in overlayHitBoxes.lastIndex downTo 0) {
+            val box = overlayHitBoxes[i]
+            val r = box.rect
+            if (tapX >= r.left - slopPx && tapX <= r.right + slopPx &&
+                tapY >= r.top - slopPx && tapY <= r.bottom + slopPx
+            ) {
+                return box.target
+            }
+        }
+        return null
+    }
+
+    private fun drawDragSelectionOutline(canvas: Canvas, activeTarget: DragOverlayTarget?, uiScale: Float) {
+        if (activeTarget == null) return
+        val box = overlayHitBoxes.lastOrNull { it.target == activeTarget } ?: return
+        val pad = 5f * uiScale
+        val r = RectF(box.rect.left - pad, box.rect.top - pad, box.rect.right + pad, box.rect.bottom + pad)
+        strokePaint.color = 0xFF00E5FF.toInt()
+        strokePaint.strokeWidth = 2.2f * uiScale
+        strokePaint.pathEffect = DashPathEffect(floatArrayOf(8f * uiScale, 6f * uiScale), 0f)
+        canvas.drawRoundRect(r, 10f * uiScale, 10f * uiScale, strokePaint)
+        strokePaint.pathEffect = null
+
+        val cornerR = 4f * uiScale
+        fillPaint.color = 0xFF00E5FF.toInt()
+        canvas.drawCircle(r.left, r.top, cornerR, fillPaint)
+        canvas.drawCircle(r.right, r.top, cornerR, fillPaint)
+        canvas.drawCircle(r.left, r.bottom, cornerR, fillPaint)
+        canvas.drawCircle(r.right, r.bottom, cornerR, fillPaint)
+    }
+
     private val reusablePath = Path()
     private val partialPath = Path()
     private val pathMeasure = PathMeasure()
@@ -153,6 +200,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         val sceneProgress = (localTimeMs.toFloat() / active.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
         val transDur = active.transitionMs.coerceIn(250L, active.durationMs)
         val rawTransT = (localTimeMs.toFloat() / transDur).coerceIn(0f, 1f)
+        val actionBaseMs = if (active.actionFullClipTiming) active.durationMs.coerceAtLeast(300L) else transDur
+        val rawActionT = (localTimeMs.toFloat() / actionBaseMs).coerceIn(0f, 1f)
 
         val transitionBase = when (active.transition) {
             TransitionStyle.BEAT_SNAP -> easeOutExpo(rawTransT)
@@ -161,7 +210,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         }
         val rawEased = applyEasingCurve(active.easingCurve, rawTransT, transitionBase)
         val timedActionT = SoundEffectsEngine.computeActionWindowProgress(
-            rawProgress = rawTransT,
+            rawProgress = rawActionT,
             actionStartFraction = active.actionStartFraction,
             actionEndFraction = active.actionEndFraction
         )
@@ -284,8 +333,13 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         project: VideoProject,
         timeMs: Long,
         manualCameraOverride: CameraState? = null,
-        isExportMode: Boolean = false
+        isExportMode: Boolean = false,
+        activeDragTarget: DragOverlayTarget? = null,
+        showDragSelectionHighlight: Boolean = false
     ) {
+        if (!isExportMode) {
+            overlayHitBoxes.clear()
+        }
         val (sceneIdx, activeScene, localTimeMs) = findSceneAt(project, timeMs)
         val activeStyle = activeScene?.mapStyleOverride ?: project.mapStyle
 
@@ -388,6 +442,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                     actionEndFraction = activeScene.actionEndFraction
                 )
                 activeScene.extraHighlightCountries.forEach { layer ->
+                    if (!layer.showBorder) return@forEach
                     val rings = WorldAtlasData.findCountryRings(layer.countryName)
                     if (rings.isNotEmpty()) {
                         drawCountryHighlight(
@@ -445,7 +500,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 centerMx = centerMx,
                 pixelsPerWorldWidth = pixelsPerWorldWidth,
                 width = width,
+                height = height,
                 uiScale = uiScale,
+                recordMatrix = if (isExportMode) null else mapToScreenMatrix,
                 projectY = ::projectY
             )
         }
@@ -484,9 +541,14 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 } else {
                     InAppDecisionEngine.haversineKm(effectiveFrom.lat, effectiveFrom.lon, activeScene.lat, activeScene.lon)
                 }
-                val rawTransProgress = (localTimeMs.toFloat() / activeScene.transitionMs.coerceAtLeast(300L)).coerceIn(0f, 1f)
+                val actionBaseMs = if (activeScene.actionFullClipTiming) {
+                    activeScene.durationMs.coerceAtLeast(300L)
+                } else {
+                    activeScene.transitionMs.coerceIn(300L, activeScene.durationMs)
+                }
+                val rawActionProgress = (localTimeMs.toFloat() / actionBaseMs).coerceIn(0f, 1f)
                 val transProgress = SoundEffectsEngine.computeActionWindowProgress(
-                    rawProgress = rawTransProgress,
+                    rawProgress = rawActionProgress,
                     actionStartFraction = activeScene.actionStartFraction,
                     actionEndFraction = activeScene.actionEndFraction
                 )
@@ -520,19 +582,22 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 pixelsPerWorldWidth = pixelsPerWorldWidth,
                 centerMx = centerMx,
                 width = width,
+                height = height,
                 uiScale = uiScale,
+                recordMatrix = if (isExportMode) null else mapToScreenMatrix,
                 projectX = ::projectX,
                 projectY = ::projectY
             )
         }
 
         // 8. Active Destination Pin & GeoLayers Callout (skip midpoint pin if dual overview, bloc highlight, or comparison HUD is shown)
-        if (activeScene != null &&
+        val primaryPinShown = activeScene != null &&
             activeScene.sceneType != SceneType.TEXT_TITLE_CARD &&
             activeScene.sceneType != SceneType.COUNTRY_COMPARISON &&
             activeScene.dualMarchUnits.isEmpty() &&
             activeScene.blocBadgeTitle == null
-        ) {
+
+        if (primaryPinShown && activeScene != null) {
             if (activeScene.impactCraterFire && (sceneIdx == 0 || activeScene.sceneType != SceneType.ROUTE_JOURNEY)) {
                 val impactT = ((cam.sceneProgress - 0.25f) / 0.35f).coerceIn(0f, 1f)
                 if (impactT > 0.01f) {
@@ -559,6 +624,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 beatEnergy = cam.beatEnergy,
                 legDistanceKm = legDistanceKm,
                 uiScale = uiScale,
+                recordMatrix = if (isExportMode) null else mapToScreenMatrix,
                 projectX = ::projectX,
                 projectY = ::projectY
             )
@@ -585,6 +651,28 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                     uiScale = uiScale * activeScene.iconScale.coerceIn(0.5f, 2.2f)
                 )
             }
+        }
+
+        // 8c. Independent Per-Country Highlight Labels (so EVERY added country can be moved, edited, resized & deleted)
+        if (activeScene != null &&
+            activeScene.extraHighlightCountries.isNotEmpty() &&
+            activeScene.sceneType != SceneType.TEXT_TITLE_CARD &&
+            activeScene.dualMarchUnits.isEmpty()
+        ) {
+            val appear = (localTimeMs / 420f).coerceIn(0f, 1f)
+            drawExtraCountryLabels(
+                canvas = canvas,
+                width = width,
+                height = height,
+                style = activeStyle,
+                scene = activeScene,
+                primaryPinShown = primaryPinShown,
+                appearProgress = appear,
+                uiScale = uiScale,
+                recordMatrix = if (isExportMode) null else mapToScreenMatrix,
+                projectX = ::projectX,
+                projectY = ::projectY
+            )
         }
 
         // Compute exact screen-space anchor for Callout / Alert Arrow before restoring canvas
@@ -618,7 +706,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         // 9b. Country Comparison & Single-Country Statistics Overlay (for COUNTRY_COMPARISON scenes)
         if (manualCameraOverride == null &&
             activeScene?.sceneType == SceneType.COUNTRY_COMPARISON &&
-            activeScene.comparisonCountries.isNotEmpty()
+            activeScene.comparisonCountries.isNotEmpty() &&
+            activeScene.showCompareCard
         ) {
             drawCountryComparisonOverlay(
                 canvas = canvas,
@@ -627,7 +716,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 style = activeStyle,
                 scene = activeScene,
                 progress = cam.sceneProgress,
-                uiScale = uiScale
+                uiScale = uiScale,
+                recordBounds = !isExportMode
             )
         }
 
@@ -646,7 +736,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 anchorY = calloutScreenPos[1],
                 progress = cam.sceneProgress,
                 timeMs = timeMs,
-                uiScale = uiScale
+                uiScale = uiScale,
+                recordBounds = !isExportMode
             )
         }
 
@@ -663,7 +754,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                     offsetX = activeScene.yearTickerOffsetX,
                     offsetY = activeScene.yearTickerOffsetY,
                     progress = cam.sceneProgress,
-                    uiScale = uiScale
+                    uiScale = uiScale,
+                    recordBounds = !isExportMode
                 )
             }
             if (activeScene.blocBadgeTitle != null && activeScene.sceneType != SceneType.TEXT_TITLE_CARD) {
@@ -677,7 +769,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                     offsetX = activeScene.blocOffsetX,
                     offsetY = activeScene.blocOffsetY,
                     progress = cam.sceneProgress,
-                    uiScale = uiScale
+                    uiScale = uiScale,
+                    recordBounds = !isExportMode
                 )
             }
             if (activeScene.hookTitleText != null && activeScene.sceneType != SceneType.TEXT_TITLE_CARD) {
@@ -692,7 +785,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                     offsetY = activeScene.hookOffsetY,
                     textScale = activeScene.labelScale,
                     progress = cam.sceneProgress,
-                    uiScale = uiScale
+                    uiScale = uiScale,
+                    recordBounds = !isExportMode
                 )
             }
             if (activeScene.lowerThirdText != null &&
@@ -709,7 +803,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                     offsetY = activeScene.lowerThirdOffsetY,
                     textScale = activeScene.labelScale,
                     progress = cam.sceneProgress,
-                    uiScale = uiScale
+                    uiScale = uiScale,
+                    recordBounds = !isExportMode
                 )
             }
             if (activeScene.statCounter != null && activeScene.sceneType != SceneType.TEXT_TITLE_CARD) {
@@ -722,7 +817,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                     offsetX = activeScene.counterOffsetX,
                     offsetY = activeScene.counterOffsetY,
                     progress = cam.sceneProgress,
-                    uiScale = uiScale
+                    uiScale = uiScale,
+                    recordBounds = !isExportMode
                 )
             }
             if (activeScene.cinematicFrame && activeScene.sceneType != SceneType.BLANK_PAUSE) {
@@ -744,7 +840,12 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         }
 
         // 11. GeoLayers Pro HUD Overlay
-        drawHudOverlay(canvas, width, height, project, activeStyle, cam, timeMs, uiScale)
+        drawHudOverlay(canvas, width, height, project, activeScene, activeStyle, cam, timeMs, uiScale, recordBounds = !isExportMode)
+
+        // 12. Visual Drag Target Highlight Box in Studio Preview
+        if (!isExportMode && showDragSelectionHighlight) {
+            drawDragSelectionOutline(canvas, activeDragTarget, uiScale)
+        }
     }
 
     private fun drawRealMapTiles(
@@ -1057,7 +1158,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         centerMx: Double,
         pixelsPerWorldWidth: Double,
         width: Float,
+        height: Float,
         uiScale: Float = 1f,
+        recordMatrix: Matrix? = null,
         projectY: (Double) -> Float
     ) {
         val expandT = easeInOutCubic((progress / 0.34f).coerceIn(0f, 1f))
@@ -1147,22 +1250,34 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         strokePaint.strokeWidth = 3.2f * uiScale
         canvas.drawPath(outerPath, strokePaint)
 
-        // Radius range badge at top perimeter
-        if (expandT > 0.45f) {
+        // Radius range badge at top perimeter (movable & hideable)
+        if (ring.showBadge && expandT > 0.45f) {
             val badge = "${currentRadiusKm.roundToInt()} KM RANGE"
             monoPaint.textSize = 14f * uiScale
             val tw = monoPaint.measureText(badge)
             val padX = 10f * uiScale
-            val bx = topEdge.first - (tw + padX * 2f) * 0.5f
-            val by = topEdge.second - 28f * uiScale
-            val boxRect = RectF(bx, by, bx + tw + padX * 2f, by + 24f * uiScale)
-            fillPaint.color = 0xE609131F.toInt()
-            canvas.drawRoundRect(boxRect, 8f * uiScale, 8f * uiScale, fillPaint)
-            strokePaint.color = ring.colorHex
-            strokePaint.strokeWidth = 1.6f * uiScale
-            canvas.drawRoundRect(boxRect, 8f * uiScale, 8f * uiScale, strokePaint)
+            val boxW = tw + padX * 2f
+            val boxH = 24f * uiScale
+            val bx = (topEdge.first - boxW * 0.5f + ring.badgeOffsetX * width)
+                .coerceIn(8f * uiScale, (width - boxW - 8f * uiScale).coerceAtLeast(8f * uiScale))
+            val by = (topEdge.second - 28f * uiScale + ring.badgeOffsetY * height)
+                .coerceIn(8f * uiScale, (height - boxH - 8f * uiScale).coerceAtLeast(8f * uiScale))
+            val boxRect = RectF(bx, by, bx + boxW, by + boxH)
+            if (ring.showBadgeBg) {
+                fillPaint.color = 0xE609131F.toInt()
+                canvas.drawRoundRect(boxRect, 8f * uiScale, 8f * uiScale, fillPaint)
+                strokePaint.color = ring.colorHex
+                strokePaint.strokeWidth = 1.6f * uiScale
+                canvas.drawRoundRect(boxRect, 8f * uiScale, 8f * uiScale, strokePaint)
+            } else {
+                monoPaint.setShadowLayer(4f * uiScale, 0f, 1.5f * uiScale, 0xE6000000.toInt())
+            }
             monoPaint.color = 0xFFFFFFFF.toInt()
             canvas.drawText(badge, bx + padX, by + 17f * uiScale, monoPaint)
+            if (!ring.showBadgeBg) monoPaint.clearShadowLayer()
+            if (recordMatrix != null) {
+                recordHitBox(DragOverlayTarget.Fixed.RANGE_BADGE, boxRect, recordMatrix)
+            }
         }
     }
 
@@ -1624,13 +1739,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
 
         for (k in 0 until count) {
             val centerOffset = if (count == 1) 0f else (k - (count - 1) * 0.5f) / ((count - 1) * 0.5f)
-            val startDelay = when (to.launchPattern) {
-                LaunchPattern.SIMULTANEOUS -> (k % 3) * 0.015f
-                LaunchPattern.SEQUENTIAL -> if (count <= 1) 0f else (k.toFloat() / (count - 1)) * 0.36f
-                LaunchPattern.SINGLE -> 0f
-            }
-            val flightWindow = (0.76f - startDelay * 0.35f).coerceIn(0.36f, 0.76f)
-            val localProg = ((speedScaled - startDelay) / (1f - startDelay).coerceAtLeast(0.15f)).coerceIn(0f, 1f)
+            val startDelay = SoundEffectsEngine.computeMissileLaunchDelay(to, k, count)
+            val flightWindow = (0.76f - startDelay * 0.35f).coerceIn(0.28f, 0.76f)
+            val localProg = ((speedScaled - startDelay) / (1f - startDelay).coerceAtLeast(0.12f)).coerceIn(0f, 1f)
             if (localProg <= 0.01f) continue
             val flightT = (localProg / flightWindow).coerceIn(0f, 1f)
 
@@ -1756,7 +1867,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         pixelsPerWorldWidth: Double,
         centerMx: Double,
         width: Float,
+        height: Float,
         uiScale: Float = 1f,
+        recordMatrix: Matrix? = null,
         projectX: (Double) -> Float,
         projectY: (Double) -> Float
     ) {
@@ -1776,7 +1889,18 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             val y2 = projectY(u.targetLat)
 
             // Draw origin force label badge & spawn ripple
-            drawCountryForceBadge(canvas, x1, y1, u.originName, u.colorHex, style, uiScale)
+            drawCountryForceBadge(
+                canvas = canvas,
+                x = x1,
+                y = y1,
+                unitIndex = idx,
+                unit = u,
+                style = style,
+                width = width,
+                height = height,
+                uiScale = uiScale,
+                recordMatrix = recordMatrix
+            )
             if (u.emergeFromMap && localP < 0.40f) {
                 drawMapEmergePortal(canvas, x1, y1, u.colorHex, riseT, uiScale)
             }
@@ -1885,29 +2009,53 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         canvas: Canvas,
         x: Float,
         y: Float,
-        label: String,
-        colorHex: Int,
+        unitIndex: Int,
+        unit: MarchingUnitLayer,
         style: MapStyle,
-        uiScale: Float = 1f
+        width: Float,
+        height: Float,
+        uiScale: Float = 1f,
+        recordMatrix: Matrix? = null
     ) {
-        fillPaint.color = colorHex
+        fillPaint.color = unit.colorHex
         canvas.drawCircle(x, y, 6f * uiScale, fillPaint)
         fillPaint.color = 0xFFFFFFFF.toInt()
         canvas.drawCircle(x, y, 2.5f * uiScale, fillPaint)
 
-        monoPaint.textSize = 16f * uiScale
-        val pad = 18f * uiScale
-        val tw = monoPaint.measureText(label) + pad
-        val bx = x - tw * 0.5f
-        val by = y + 14f * uiScale
-        val rect = RectF(bx, by, bx + tw, by + 24f * uiScale)
-        fillPaint.color = style.labelBgHex
-        canvas.drawRoundRect(rect, 8f * uiScale, 8f * uiScale, fillPaint)
-        strokePaint.color = colorHex
-        strokePaint.strokeWidth = 1.5f * uiScale
-        canvas.drawRoundRect(rect, 8f * uiScale, 8f * uiScale, strokePaint)
-        monoPaint.color = 0xFFFFFFFF.toInt()
-        canvas.drawText(label, bx + 9f * uiScale, by + 17f * uiScale, monoPaint)
+        if (!unit.showBadge) return
+
+        val bScale = uiScale * unit.badgeScale.coerceIn(0.6f, 2.0f)
+        monoPaint.textSize = 16f * bScale
+        val pad = 18f * bScale
+        val tw = monoPaint.measureText(unit.originName) + pad
+        val bx = x - tw * 0.5f + unit.badgeOffsetX * width
+        val by = y + 14f * uiScale + unit.badgeOffsetY * height
+        val rect = RectF(bx, by, bx + tw, by + 24f * bScale)
+
+        if (abs(unit.badgeOffsetX) > 0.015f || abs(unit.badgeOffsetY) > 0.015f) {
+            val attachX = x.coerceIn(rect.left, rect.right)
+            val attachY = y.coerceIn(rect.top, rect.bottom)
+            strokePaint.color = (unit.colorHex and 0x00FFFFFF) or 0xBB000000.toInt()
+            strokePaint.strokeWidth = 1.6f * uiScale
+            canvas.drawLine(x, y, attachX, attachY, strokePaint)
+        }
+
+        if (unit.showBadgeBoxBg) {
+            fillPaint.color = style.labelBgHex
+            canvas.drawRoundRect(rect, 8f * bScale, 8f * bScale, fillPaint)
+            strokePaint.color = unit.colorHex
+            strokePaint.strokeWidth = 1.5f * uiScale
+            canvas.drawRoundRect(rect, 8f * bScale, 8f * bScale, strokePaint)
+        } else {
+            monoPaint.setShadowLayer(4f * bScale, 0f, 1.5f * bScale, 0xE6000000.toInt())
+        }
+        monoPaint.color = if (unit.showBadgeBoxBg) 0xFFFFFFFF.toInt() else unit.colorHex
+        canvas.drawText(unit.originName, bx + 9f * bScale, by + 17f * bScale, monoPaint)
+        if (!unit.showBadgeBoxBg) monoPaint.clearShadowLayer()
+
+        if (recordMatrix != null) {
+            recordHitBox(DragOverlayTarget.MarchForceBadge(unitIndex, unit.originName), rect, recordMatrix)
+        }
     }
 
     private fun drawRouteVehicle(
@@ -2461,6 +2609,7 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         beatEnergy: Float,
         legDistanceKm: Double?,
         uiScale: Float = 1f,
+        recordMatrix: Matrix? = null,
         projectX: (Double) -> Float,
         projectY: (Double) -> Float
     ) {
@@ -2588,6 +2737,83 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             textPaint.clearShadowLayer()
             monoPaint.clearShadowLayer()
         }
+        val labelBounds = RectF(boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
+        if (recordMatrix != null) {
+            recordHitBox(DragOverlayTarget.Fixed.PLACE_LABEL, labelBounds, recordMatrix)
+        }
+    }
+
+    private fun drawExtraCountryLabels(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        style: MapStyle,
+        scene: AnimationScene,
+        primaryPinShown: Boolean,
+        appearProgress: Float,
+        uiScale: Float = 1f,
+        recordMatrix: Matrix? = null,
+        projectX: (Double) -> Float,
+        projectY: (Double) -> Float
+    ) {
+        scene.extraHighlightCountries.forEachIndexed { idx, layer ->
+            if (!layer.showLabel) return@forEachIndexed
+            if (primaryPinShown && scene.showPlaceLabel &&
+                layer.countryName.equals(scene.placeName, ignoreCase = true) &&
+                layer.offsetX == 0f && layer.offsetY == 0f && layer.labelOverride == null
+            ) {
+                return@forEachIndexed
+            }
+            val center = WorldAtlasData.findCountryCenter(layer.countryName) ?: return@forEachIndexed
+            val cx = projectX(center.first)
+            val cy = projectY(center.second)
+
+            val lblScale = uiScale * layer.labelScale.coerceIn(0.55f, 2.2f)
+            val displayText = layer.labelOverride?.takeIf { it.isNotBlank() } ?: layer.countryName
+            textPaint.textSize = 18f * lblScale
+            val tw = textPaint.measureText(displayText)
+            val padX = 12f * lblScale
+            val boxW = tw + padX * 2f
+            val boxH = 30f * lblScale
+            val boxLeft = cx - boxW * 0.5f + layer.offsetX * width
+            val boxTop = cy - boxH * 0.5f + layer.offsetY * height
+            val boxRect = RectF(boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
+
+            fillPaint.color = layer.colorHex
+            fillPaint.alpha = (230 * appearProgress).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, 4.5f * lblScale, fillPaint)
+            fillPaint.alpha = 255
+            if (abs(layer.offsetX) > 0.015f || abs(layer.offsetY) > 0.015f) {
+                val attachX = cx.coerceIn(boxRect.left, boxRect.right)
+                val attachY = cy.coerceIn(boxRect.top, boxRect.bottom)
+                strokePaint.color = (layer.colorHex and 0x00FFFFFF) or 0xCC000000.toInt()
+                strokePaint.strokeWidth = 1.8f * uiScale
+                canvas.drawLine(cx, cy, attachX, attachY, strokePaint)
+            }
+
+            if (layer.showLabelBoxBg) {
+                fillPaint.color = style.labelBgHex
+                fillPaint.alpha = (224 * appearProgress).toInt().coerceIn(0, 255)
+                canvas.drawRoundRect(boxRect, 9f * lblScale, 9f * lblScale, fillPaint)
+                fillPaint.alpha = 255
+
+                strokePaint.color = layer.colorHex
+                strokePaint.strokeWidth = 1.8f * uiScale
+                canvas.drawRoundRect(boxRect, 9f * lblScale, 9f * lblScale, strokePaint)
+            } else {
+                textPaint.setShadowLayer(5f * lblScale, 0f, 1.5f * lblScale, 0xE6000000.toInt())
+            }
+
+            textPaint.color = if (layer.showLabelBoxBg) 0xFFFFFFFF.toInt() else layer.colorHex
+            textPaint.alpha = (255 * appearProgress).toInt().coerceIn(0, 255)
+            canvas.drawText(displayText, boxLeft + padX, boxTop + 21f * lblScale, textPaint)
+            textPaint.alpha = 255
+            if (!layer.showLabelBoxBg) textPaint.clearShadowLayer()
+
+            if (recordMatrix != null) {
+                recordHitBox(DragOverlayTarget.CountryLayer(idx, layer.countryName), boxRect, recordMatrix)
+            }
+        }
     }
 
     private fun drawTitleCardOverlay(
@@ -2645,7 +2871,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         anchorY: Float,
         progress: Float,
         timeMs: Long,
-        uiScale: Float = 1f
+        uiScale: Float = 1f,
+        recordBounds: Boolean = false
     ) {
         val reveal = easeInOutCubic((progress / 0.22f).coerceIn(0f, 1f))
         if (reveal <= 0.02f) return
@@ -2757,6 +2984,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             canvas.drawText(line, textStartX, boxTop + 14f * uiScale + textPaint.textSize + idx * lineH, textPaint)
         }
         textPaint.alpha = 255
+        if (recordBounds) {
+            recordHitBox(DragOverlayTarget.Fixed.CALLOUT, boxRect)
+        }
     }
 
     private fun drawYearTickerOverlay(
@@ -2769,7 +2999,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         offsetX: Float = 0f,
         offsetY: Float = 0f,
         progress: Float,
-        uiScale: Float = 1f
+        uiScale: Float = 1f,
+        recordBounds: Boolean = false
     ) {
         val fade = easeInOutCubic((progress / 0.14f).coerceIn(0f, 1f))
         if (fade <= 0.02f) return
@@ -2818,6 +3049,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         canvas.drawText(subTag, padX + 18f * uiScale, padY + 47f * uiScale, monoPaint)
         monoPaint.alpha = 255
         fillPaint.alpha = 255
+        if (recordBounds) {
+            recordHitBox(DragOverlayTarget.Fixed.YEAR_TICKER, rect)
+        }
     }
 
     private fun drawBlocBadgeOverlay(
@@ -2830,7 +3064,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         offsetX: Float = 0f,
         offsetY: Float = 0f,
         progress: Float,
-        uiScale: Float = 1f
+        uiScale: Float = 1f,
+        recordBounds: Boolean = false
     ) {
         val fade = easeInOutCubic((progress / 0.16f).coerceIn(0f, 1f))
         if (fade <= 0.02f) return
@@ -2862,6 +3097,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         textPaint.alpha = (255 * fade).toInt()
         canvas.drawText(badgeTitle, left + 22f * uiScale, rect.centerY() + textPaint.textSize * 0.34f, textPaint)
         textPaint.alpha = 255
+        if (recordBounds) {
+            recordHitBox(DragOverlayTarget.Fixed.BLOC_BADGE, rect)
+        }
     }
 
     /**
@@ -2876,7 +3114,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         offsetX: Float = 0f,
         offsetY: Float = 0f,
         progress: Float,
-        uiScale: Float
+        uiScale: Float,
+        recordBounds: Boolean = false
     ) {
         val countT = easeOutExpo((progress / 0.78f).coerceIn(0f, 1f))
         val curVal = counter.startValue + (counter.endValue - counter.startValue) * countT
@@ -2927,6 +3166,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         canvas.drawRoundRect(RectF(barLeft, barTop, barLeft + barMaxW, barTop + 4f * uiScale), 2f, 2f, fillPaint)
         fillPaint.color = counter.colorHex
         canvas.drawRoundRect(RectF(barLeft, barTop, barLeft + barMaxW * countT, barTop + 4f * uiScale), 2f, 2f, fillPaint)
+        if (recordBounds) {
+            recordHitBox(DragOverlayTarget.Fixed.STAT_COUNTER, rect)
+        }
     }
 
     /**
@@ -2961,7 +3203,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         offsetY: Float = 0f,
         textScale: Float = 1.0f,
         progress: Float,
-        uiScale: Float = 1f
+        uiScale: Float = 1f,
+        recordBounds: Boolean = false
     ) {
         val fade = easeInOutCubic((progress / 0.18f).coerceIn(0f, 1f))
         if (fade <= 0.02f) return
@@ -2996,6 +3239,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             canvas.drawText(line, boxLeft + (boxW - lw) * 0.5f, top + 10f * uiScale + textPaint.textSize + idx * lineH, textPaint)
         }
         textPaint.alpha = 255
+        if (recordBounds) {
+            recordHitBox(DragOverlayTarget.Fixed.HOOK_TITLE, rect)
+        }
     }
 
     private fun drawLowerThirdOverlay(
@@ -3008,7 +3254,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         offsetY: Float = 0f,
         textScale: Float = 1.0f,
         progress: Float,
-        uiScale: Float = 1f
+        uiScale: Float = 1f,
+        recordBounds: Boolean = false
     ) {
         val slide = easeInOutCubic((progress / 0.16f).coerceIn(0f, 1f))
         if (slide <= 0.02f) return
@@ -3049,6 +3296,9 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             canvas.drawText(line, left + 20f * uiScale, top + 12f * uiScale + textPaint.textSize + idx * lineH, textPaint)
         }
         textPaint.alpha = 255
+        if (recordBounds) {
+            recordHitBox(DragOverlayTarget.Fixed.LOWER_THIRD, rect)
+        }
     }
 
     private fun wrapTextLines(text: String, paint: Paint, maxWidth: Float, maxLines: Int): List<String> {
@@ -3108,7 +3358,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         style: MapStyle,
         scene: AnimationScene,
         progress: Float,
-        uiScale: Float = 1f
+        uiScale: Float = 1f,
+        recordBounds: Boolean = false
     ) {
         val metrics = scene.comparisonMetrics.ifEmpty { StatMetric.entries.toList() }
         val countryNames = scene.comparisonCountries.take(4)
@@ -3129,37 +3380,46 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         if (cardReveal <= 0.01f) return
 
         val isPortrait = height > width
-        val cardW = (width * if (isPortrait) 0.91f else 0.76f).coerceIn(300f * uiScale, width * 0.88f)
-        val headerH = (if (isPortrait) 64f else 56f) * uiScale
-        val maxCardH = (height - 114f * uiScale).coerceAtLeast(180f * uiScale)
+        val cmpScale = scene.compareCardScale.coerceIn(0.6f, 1.45f)
+        val cUi = uiScale * cmpScale
+        val rawCardW = (width * if (isPortrait) 0.91f else 0.76f).coerceIn(300f * uiScale, width * 0.88f) * cmpScale
+        val cardW = rawCardW.coerceAtMost(width - 16f * uiScale)
+        val headerH = (if (isPortrait) 60f else 54f) * cUi
+        val maxCardH = (height - 70f * uiScale).coerceAtLeast(160f * cUi)
         val idealRowH = (when {
-            profiles.size >= 3 -> 78f
-            metrics.size <= 2 -> if (isPortrait) 96f else 88f
-            metrics.size <= 4 -> 72f
-            else -> 62f
-        }) * uiScale
-        val rowH = ((maxCardH - headerH - 22f * uiScale) / metrics.size).coerceAtMost(idealRowH).coerceAtLeast(42f * uiScale)
-        val cardH = headerH + metrics.size * rowH + 22f * uiScale
-        val cardLeft = (width - cardW) * 0.5f
+            profiles.size >= 3 -> 76f
+            metrics.size <= 2 -> if (isPortrait) 92f else 84f
+            metrics.size <= 4 -> 70f
+            else -> 60f
+        }) * cUi
+        val rowH = ((maxCardH - headerH - 22f * cUi) / metrics.size).coerceAtMost(idealRowH).coerceAtLeast(36f * cUi)
+        val cardH = headerH + metrics.size * rowH + 20f * cUi
+        val maxLeft = (width - cardW - 8f * uiScale).coerceAtLeast(8f * uiScale)
+        val maxTop = (height - cardH - 8f * uiScale).coerceAtLeast(8f * uiScale)
+        val cardLeft = ((width - cardW) * 0.5f + scene.compareCardOffsetX * width).coerceIn(8f * uiScale, maxLeft)
         val slideOffset = (1f - cardReveal) * 26f * uiScale
-        val cardTop = (height - cardH - 54f * uiScale + slideOffset).coerceIn(48f * uiScale, height - cardH - 46f * uiScale)
+        val cardTop = (height - cardH - 54f * uiScale + slideOffset + scene.compareCardOffsetY * height).coerceIn(8f * uiScale, maxTop)
         val cardRect = RectF(cardLeft, cardTop, cardLeft + cardW, cardTop + cardH)
 
-        val panelAlpha = (224 * cardReveal).toInt().coerceIn(0, 232)
-        fillPaint.color = (panelAlpha shl 24) or 0x000A1220
-        canvas.drawRoundRect(cardRect, 18f * uiScale, 18f * uiScale, fillPaint)
+        if (scene.showCompareCardBg) {
+            val panelAlpha = (224 * cardReveal).toInt().coerceIn(0, 232)
+            fillPaint.color = (panelAlpha shl 24) or 0x000A1220
+            canvas.drawRoundRect(cardRect, 18f * cUi, 18f * cUi, fillPaint)
 
-        strokePaint.color = (style.accentHex and 0x00FFFFFF) or ((165 * cardReveal).toInt() shl 24)
-        strokePaint.strokeWidth = 2.0f * uiScale
-        canvas.drawRoundRect(cardRect, 18f * uiScale, 18f * uiScale, strokePaint)
+            strokePaint.color = (style.accentHex and 0x00FFFFFF) or ((165 * cardReveal).toInt() shl 24)
+            strokePaint.strokeWidth = 2.0f * uiScale
+            canvas.drawRoundRect(cardRect, 18f * cUi, 18f * cUi, strokePaint)
 
-        // Header strip
-        val hdrRect = RectF(cardLeft + 1f * uiScale, cardTop + 1f * uiScale, cardLeft + cardW - 1f * uiScale, cardTop + headerH)
-        fillPaint.color = ((200 * cardReveal).toInt().coerceIn(0, 210) shl 24) or 0x00111D33
-        canvas.drawRoundRect(hdrRect, 17f * uiScale, 17f * uiScale, fillPaint)
+            val hdrRect = RectF(cardLeft + 1f * uiScale, cardTop + 1f * uiScale, cardLeft + cardW - 1f * uiScale, cardTop + headerH)
+            fillPaint.color = ((200 * cardReveal).toInt().coerceIn(0, 210) shl 24) or 0x00111D33
+            canvas.drawRoundRect(hdrRect, 17f * cUi, 17f * cUi, fillPaint)
+        } else {
+            textPaint.setShadowLayer(4f * cUi, 0f, 1.5f * cUi, 0xE6000000.toInt())
+            monoPaint.setShadowLayer(3.5f * cUi, 0f, 1f * cUi, 0xE6000000.toInt())
+        }
 
-        val titleSize = (width * if (isPortrait) 0.032f else 0.020f).coerceIn(15f * uiScale, 25f * uiScale)
-        val subSize = (width * if (isPortrait) 0.022f else 0.014f).coerceIn(11f * uiScale, 17f * uiScale)
+        val titleSize = (width * if (isPortrait) 0.032f else 0.020f).coerceIn(14f * uiScale, 25f * uiScale) * cmpScale
+        val subSize = (width * if (isPortrait) 0.022f else 0.014f).coerceIn(10.5f * uiScale, 17f * uiScale) * cmpScale
 
         if (profiles.size == 1) {
             val p = profiles[0]
@@ -3241,8 +3501,8 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         val n = metrics.size
         val windowStart = 0.10f
         val windowTotal = 0.76f
-        val metricNameSize = (width * if (isPortrait) 0.023f else 0.0145f).coerceIn(11f * uiScale, 17f * uiScale)
-        val valueSize = (width * if (isPortrait) 0.025f else 0.0155f).coerceIn(12f * uiScale, 19f * uiScale)
+        val metricNameSize = (width * if (isPortrait) 0.023f else 0.0145f).coerceIn(10.5f * uiScale, 17f * uiScale) * cmpScale
+        val valueSize = (width * if (isPortrait) 0.025f else 0.0155f).coerceIn(11.5f * uiScale, 19f * uiScale) * cmpScale
 
         metrics.forEachIndexed { idx, metric ->
             val slotStart = if (n == 1) windowStart else windowStart + idx * (windowTotal / n) * 0.80f
@@ -3255,10 +3515,12 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             val countT = 1f - (1f - ((rawLocal - 0.06f) / 0.84f).coerceIn(0f, 1f)).pow(3)
             val barT = easeInOutCubic(((rawLocal - 0.08f) / 0.84f).coerceIn(0f, 1f))
 
-            val rowTop = cardTop + headerH + 10f * uiScale + idx * rowH + rowSlide
-            val rowRect = RectF(cardLeft + 14f * uiScale, rowTop + 2f * uiScale, cardLeft + cardW - 14f * uiScale, rowTop + rowH - 4f * uiScale)
-            fillPaint.color = ((if (idx % 2 == 0) 95 else 60) * rowAlpha).toInt().shl(24) or 0x001E293B
-            canvas.drawRoundRect(rowRect, 10f * uiScale, 10f * uiScale, fillPaint)
+            val rowTop = cardTop + headerH + 8f * cUi + idx * rowH + rowSlide
+            val rowRect = RectF(cardLeft + 12f * cUi, rowTop + 2f * cUi, cardLeft + cardW - 12f * cUi, rowTop + rowH - 4f * cUi)
+            if (scene.showCompareCardBg) {
+                fillPaint.color = ((if (idx % 2 == 0) 95 else 60) * rowAlpha).toInt().shl(24) or 0x001E293B
+                canvas.drawRoundRect(rowRect, 10f * cUi, 10f * cUi, fillPaint)
+            }
 
             val padX = rowRect.left + 12f * uiScale
             val rightX = rowRect.right - 12f * uiScale
@@ -3375,6 +3637,13 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
                 monoPaint.alpha = 255
             }
         }
+        if (!scene.showCompareCardBg) {
+            textPaint.clearShadowLayer()
+            monoPaint.clearShadowLayer()
+        }
+        if (recordBounds) {
+            recordHitBox(DragOverlayTarget.Fixed.COMPARE_CARD, cardRect)
+        }
     }
 
     private fun drawHudOverlay(
@@ -3382,35 +3651,52 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
         width: Float,
         height: Float,
         project: VideoProject,
+        activeScene: AnimationScene?,
         style: MapStyle,
         cam: CameraState,
         timeMs: Long,
-        uiScale: Float = 1f
+        uiScale: Float = 1f,
+        recordBounds: Boolean = false
     ) {
         if (project.showCoordinatesHud) {
+            val hudOffX = (activeScene?.hudOffsetX ?: 0f) * width
+            val hudOffY = (activeScene?.hudOffsetY ?: 0f) * height
             val latDir = if (cam.lat >= 0) "N" else "S"
             val lonDir = if (cam.lon >= 0) "E" else "W"
             val hudText = "${"%.3f".format(abs(cam.lat))}°$latDir  ${"%.3f".format(abs(cam.lon))}°$lonDir  •  Z${"%.1f".format(cam.zoom)}"
             monoPaint.textSize = 15f * uiScale
             val pad = 16f * uiScale
+            val barH = 30f * uiScale
             val w = monoPaint.measureText(hudText) + 22f * uiScale
+            val leftBarX = (pad + hudOffX).coerceIn(6f * uiScale, (width - w - 6f * uiScale).coerceAtLeast(6f * uiScale))
+            val barY = (height - 44f * uiScale + hudOffY).coerceIn(6f * uiScale, (height - barH - 6f * uiScale).coerceAtLeast(6f * uiScale))
+            val leftRect = RectF(leftBarX, barY, leftBarX + w, barY + barH)
             fillPaint.color = style.labelBgHex
-            canvas.drawRoundRect(RectF(pad, height - 44f * uiScale, pad + w, height - 14f * uiScale), 8f * uiScale, 8f * uiScale, fillPaint)
+            canvas.drawRoundRect(leftRect, 8f * uiScale, 8f * uiScale, fillPaint)
             monoPaint.color = style.accentHex
-            canvas.drawText(hudText, 27f * uiScale, height - 24f * uiScale, monoPaint)
+            canvas.drawText(hudText, leftBarX + 11f * uiScale, barY + 20f * uiScale, monoPaint)
 
             val tc = "${formatDurationHms(timeMs)} / ${formatDurationHms(project.totalDurationMs)}"
             val tcW = monoPaint.measureText(tc) + 22f * uiScale
+            val rightBarX = (width - tcW - pad + hudOffX).coerceIn(6f * uiScale, (width - tcW - 6f * uiScale).coerceAtLeast(6f * uiScale))
+            val rightRect = RectF(rightBarX, barY, rightBarX + tcW, barY + barH)
             fillPaint.color = style.labelBgHex
-            canvas.drawRoundRect(RectF(width - tcW - pad, height - 44f * uiScale, width - pad, height - 14f * uiScale), 8f * uiScale, 8f * uiScale, fillPaint)
+            canvas.drawRoundRect(rightRect, 8f * uiScale, 8f * uiScale, fillPaint)
             monoPaint.color = style.labelTextHex
-            canvas.drawText(tc, width - tcW - 5f * uiScale, height - 24f * uiScale, monoPaint)
+            canvas.drawText(tc, rightBarX + 11f * uiScale, barY + 20f * uiScale, monoPaint)
+
+            if (recordBounds) {
+                recordHitBox(DragOverlayTarget.Fixed.HUD_BAR, leftRect)
+                recordHitBox(DragOverlayTarget.Fixed.HUD_BAR, rightRect)
+            }
         }
 
         if (project.showCompass) {
-            val cx = width - 40f * uiScale
-            val cy = 42f * uiScale
             val cr = 20f * uiScale
+            val cOffX = (activeScene?.compassOffsetX ?: 0f) * width
+            val cOffY = (activeScene?.compassOffsetY ?: 0f) * height
+            val cx = (width - 40f * uiScale + cOffX).coerceIn(cr + 6f * uiScale, (width - cr - 6f * uiScale).coerceAtLeast(cr + 6f * uiScale))
+            val cy = (42f * uiScale + cOffY).coerceIn(cr + 6f * uiScale, (height - cr - 6f * uiScale).coerceAtLeast(cr + 6f * uiScale))
             fillPaint.color = style.labelBgHex
             canvas.drawCircle(cx, cy, cr, fillPaint)
             strokePaint.color = style.accentHex
@@ -3436,6 +3722,10 @@ class MapCanvasRenderer(private val tileEngine: RealMapTileEngine? = null) {
             }
             canvas.drawPath(southPath, fillPaint)
             canvas.restore()
+
+            if (recordBounds) {
+                recordHitBox(DragOverlayTarget.Fixed.COMPASS, RectF(cx - cr, cy - cr, cx + cr, cy + cr))
+            }
         }
     }
 

@@ -23,7 +23,9 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.example.engine.AudioSyncEngine
 import com.example.model.VideoProject
 import com.example.ui.theme.BeatCoral
+import com.example.ui.theme.GpsEmerald
 import com.example.ui.theme.RouteAmber
 import com.example.ui.theme.StrokeSubtle
 import com.example.ui.theme.StudioObsidian
@@ -74,6 +77,9 @@ fun AudioSyncPanel(
     onToggleMasterSfx: () -> Unit = {},
     onSetMasterSfxVolume: (Float) -> Unit = {},
     onSetMusicVolume: (Float) -> Unit = {},
+    isRecordingVoiceover: Boolean = false,
+    voiceoverElapsedSec: Int = 0,
+    onToggleVoiceoverRecording: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val track = project.audioTrack
@@ -85,6 +91,92 @@ fun AudioSyncPanel(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Offline Voiceover Narration Recorder Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = StudioSurface),
+            border = BorderStroke(
+                1.dp,
+                if (isRecordingVoiceover) BeatCoral else GpsEmerald.copy(alpha = 0.55f)
+            ),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "Record voiceover narration",
+                            tint = if (isRecordingVoiceover) BeatCoral else GpsEmerald,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "Voiceover Narration (নিজের ভয়েসওভার)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isRecordingVoiceover) BeatCoral else GpsEmerald
+                            )
+                            Text(
+                                text = "সরাসরি কণ্ঠে বর্ণনা রেকর্ড করুন — লাইভ প্রিভিউ ও MP4 ভিডিওতে অটো যুক্ত হবে",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (isRecordingVoiceover) {
+                        val mins = voiceoverElapsedSec / 60
+                        val secs = voiceoverElapsedSec % 60
+                        Surface(
+                            color = BeatCoral.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "REC %02d:%02d".format(mins, secs),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BeatCoral,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onToggleVoiceoverRecording,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isRecordingVoiceover) BeatCoral else GpsEmerald,
+                        contentColor = StudioObsidian
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("voiceover_record_button")
+                ) {
+                    Icon(
+                        imageVector = if (isRecordingVoiceover) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = if (isRecordingVoiceover) "Stop recording voiceover" else "Start recording voiceover",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isRecordingVoiceover) {
+                            "Stop & Attach Voiceover (থামুন ও সেভ করুন)"
+                        } else {
+                            "Record Voiceover (ভয়েসওভার রেকর্ড)"
+                        },
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+            }
+        }
+
         // Upload Audio + Sync Controls
         Card(
             colors = CardDefaults.cardColors(containerColor = StudioSurface),

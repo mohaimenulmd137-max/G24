@@ -124,6 +124,45 @@ object WorldAtlasData {
         return findCountryRings(name).firstOrNull()
     }
 
+    /**
+     * Computes a stable geographic center (lat, lon) for any country from its largest border ring
+     * so per-country labels, pins, and buttons can be rendered and moved independently.
+     */
+    fun findCountryCenter(name: String?): Pair<Double, Double>? {
+        val rings = findCountryRings(name)
+        if (rings.isNotEmpty()) {
+            // Use the ring with the greatest point count (mainland landmass)
+            val main = rings.maxByOrNull { it.size } ?: rings.first()
+            val ptCount = main.size / 2
+            if (ptCount >= 1) {
+                var minLon = Double.MAX_VALUE
+                var maxLon = -Double.MAX_VALUE
+                var minLat = Double.MAX_VALUE
+                var maxLat = -Double.MAX_VALUE
+                var prevLon = main[0].toDouble()
+                for (i in 0 until ptCount) {
+                    var step = main[i * 2].toDouble() - prevLon
+                    while (step > 180.0) step -= 360.0
+                    while (step < -180.0) step += 360.0
+                    val uLon = if (i == 0) prevLon else prevLon + step
+                    prevLon = uLon
+                    val lat = main[i * 2 + 1].toDouble()
+                    if (uLon < minLon) minLon = uLon
+                    if (uLon > maxLon) maxLon = uLon
+                    if (lat < minLat) minLat = lat
+                    if (lat > maxLat) maxLat = lat
+                }
+                var cLon = (minLon + maxLon) * 0.5
+                while (cLon > 180.0) cLon -= 360.0
+                while (cLon < -180.0) cLon += 360.0
+                val cLat = ((minLat + maxLat) * 0.5).coerceIn(-82.0, 82.0)
+                return cLat to cLon
+            }
+        }
+        val place = name?.let { WorldPlaces.searchPlaces(query = it, limit = 1).firstOrNull() }
+        return place?.let { it.lat to it.lon }
+    }
+
     val countryHighlights: Map<String, FloatArray> by lazy {
         mapOf(
             "Bangladesh" to floatArrayOf(

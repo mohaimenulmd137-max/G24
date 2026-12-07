@@ -1,15 +1,26 @@
 package com.example
 
+import com.example.data.WorldAtlasData
+import com.example.data.WorldPlaces
+import com.example.engine.ImageExportResolution
 import com.example.engine.MapCanvasRenderer
+import com.example.engine.MapImageExporter
 import com.example.engine.SoundEffectsEngine
 import com.example.model.AnimationScene
+import com.example.model.AspectRatioPreset
+import com.example.model.DragOverlayTarget
+import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
+import com.example.model.MarchingUnitLayer
+import com.example.model.RangeRingOverlay
 import com.example.model.SceneType
 import com.example.model.SfxStyle
 import com.example.model.VehicleType
 import com.example.model.VideoProject
+import com.example.model.collectAvailableDragTargets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -83,21 +94,45 @@ class GeoMotionEngineFixesTest {
             actionStartFraction = 0.0f,
             actionEndFraction = 0.80f
         )
-        val delayedScene = earlyScene.copy(
+        // Default actionFullClipTiming = true schedules across full 10,000ms clip duration
+        val delayedFullClipScene = earlyScene.copy(
             actionStartFraction = 0.40f,
-            actionEndFraction = 1.0f
+            actionEndFraction = 1.0f,
+            actionFullClipTiming = true
+        )
+        // Fly-only mode (actionFullClipTiming = false) schedules within transitionMs (5,000ms)
+        val delayedFlyOnlyScene = earlyScene.copy(
+            actionStartFraction = 0.40f,
+            actionEndFraction = 1.0f,
+            actionFullClipTiming = false
         )
 
         val earlySchedules = SoundEffectsEngine.computeMissileSchedules(earlyScene, sceneStartMs = 0L)
-        val delayedSchedules = SoundEffectsEngine.computeMissileSchedules(delayedScene, sceneStartMs = 0L)
+        val delayedFullSchedules = SoundEffectsEngine.computeMissileSchedules(delayedFullClipScene, sceneStartMs = 0L)
+        val delayedFlySchedules = SoundEffectsEngine.computeMissileSchedules(delayedFlyOnlyScene, sceneStartMs = 0L)
 
         assertEquals(20, earlySchedules.size)
-        assertEquals(20, delayedSchedules.size)
+        assertEquals(20, delayedFullSchedules.size)
+        assertEquals(20, delayedFlySchedules.size)
 
-        // Delayed scene shifts first missile launch cleanly to ~40% of 5000ms = 2000ms
         assertEquals(0L, earlySchedules.first().launchTimeMs)
-        assertEquals(2_000L, delayedSchedules.first().launchTimeMs)
-        assertTrue(delayedSchedules.last().impactTimeMs > earlySchedules.last().impactTimeMs)
+        assertEquals(4_000L, delayedFullSchedules.first().launchTimeMs)
+        assertEquals(2_000L, delayedFlySchedules.first().launchTimeMs)
+        assertTrue(delayedFullSchedules.last().impactTimeMs > earlySchedules.last().impactTimeMs)
+
+        // Per-missile custom launch fractions override default pattern spacing cleanly
+        val customScene = earlyScene.copy(
+            missileCount = 3,
+            actionStartFraction = 0.0f,
+            actionEndFraction = 1.0f,
+            actionFullClipTiming = true,
+            missileCustomLaunchFractions = listOf(0.05f, 0.55f)
+        )
+        assertEquals(0.05f, SoundEffectsEngine.computeMissileLaunchDelay(customScene, 0, 3), 0.001f)
+        assertEquals(0.55f, SoundEffectsEngine.computeMissileLaunchDelay(customScene, 1, 3), 0.001f)
+        val customSchedules = SoundEffectsEngine.computeMissileSchedules(customScene, sceneStartMs = 0L)
+        assertEquals(500L, customSchedules[0].launchTimeMs)
+        assertEquals(5_500L, customSchedules[1].launchTimeMs)
 
         // Shared renderer window progress stays 0 before delay and reaches 1 at end fraction
         assertEquals(0f, SoundEffectsEngine.computeActionWindowProgress(0.25f, 0.40f, 1.0f), 0.001f)
@@ -179,6 +214,9 @@ class GeoMotionEngineFixesTest {
         assertTrue(scene.showLabelBoxBg)
         assertTrue(scene.showPlaceSubtitle)
         assertTrue(scene.showLocationPin)
+        assertTrue(scene.showCompareCard)
+        assertTrue(scene.showCompareCardBg)
+        assertTrue(scene.actionFullClipTiming)
         assertEquals(SfxStyle.AUTO, scene.sfxStyleOverride)
         assertEquals(0.0f, scene.actionStartFraction, 0.001f)
         assertEquals(0.88f, scene.actionEndFraction, 0.001f)
@@ -187,5 +225,93 @@ class GeoMotionEngineFixesTest {
         assertTrue(project.sfxEnabled)
         assertTrue(project.sfxVolume > 0.5f)
         assertTrue(project.musicVolume > 0.4f)
+    }
+
+    @Test
+    fun perCountryLayersCompareCardAndOverlayTargetsOperateIndependently() {
+        val layerJapan = HighlightedCountryLayer(
+            countryName = "Japan",
+            colorHex = 0xFF00E5FF.toInt(),
+            showBorder = true,
+            showLabel = true,
+            showLabelBoxBg = true,
+            labelOverride = "TOKYO HQ",
+            offsetX = 42f,
+            offsetY = -18f,
+            labelScale = 1.25f
+        )
+        val layerBangladesh = HighlightedCountryLayer(
+            countryName = "Bangladesh",
+            colorHex = 0xFF22C55E.toInt(),
+            showBorder = false,
+            showLabel = true,
+            showLabelBoxBg = false,
+            offsetX = -30f,
+            offsetY = 25f
+        )
+        val marchForce = MarchingUnitLayer(
+            originName = "India",
+            originLat = 20.5,
+            originLon = 78.9,
+            targetName = "Pakistan",
+            targetLat = 30.3,
+            targetLon = 69.3,
+            showBadge = true,
+            badgeOffsetX = 12f
+        )
+        val compareScene = AnimationScene(
+            sceneType = SceneType.COUNTRY_COMPARISON,
+            placeName = "Comparison",
+            lat = 23.6,
+            lon = 90.3,
+            comparisonCountries = listOf("Japan", "Bangladesh"),
+            showCompareCard = true,
+            showCompareCardBg = false,
+            compareCardOffsetX = 64f,
+            compareCardOffsetY = -48f,
+            compareCardScale = 0.85f,
+            extraHighlightCountries = listOf(layerJapan, layerBangladesh),
+            dualMarchUnits = listOf(marchForce),
+            rangeRing = RangeRingOverlay("Radar", 23.6, 90.3, 450.0, showBadge = true)
+        )
+
+        val targets = collectAvailableDragTargets(
+            scene = compareScene,
+            showCoordinatesHud = true,
+            showCompass = true
+        )
+        assertTrue(targets.contains(DragOverlayTarget.Fixed.COMPARE_CARD))
+        assertTrue(targets.contains(DragOverlayTarget.CountryLayer(0, "Japan")))
+        assertTrue(targets.contains(DragOverlayTarget.CountryLayer(1, "Bangladesh")))
+        assertTrue(targets.contains(DragOverlayTarget.MarchForceBadge(0, "India")))
+        assertTrue(targets.contains(DragOverlayTarget.Fixed.RANGE_BADGE))
+        assertTrue(targets.contains(DragOverlayTarget.Fixed.HUD_BAR))
+        assertTrue(targets.contains(DragOverlayTarget.Fixed.COMPASS))
+
+        // Hiding the compare card removes COMPARE_CARD drag target without touching countries
+        val hiddenCompare = compareScene.copy(showCompareCard = false)
+        val targetsWithoutCard = collectAvailableDragTargets(hiddenCompare, showCoordinatesHud = false, showCompass = false)
+        assertFalse(targetsWithoutCard.contains(DragOverlayTarget.Fixed.COMPARE_CARD))
+        assertFalse(targetsWithoutCard.contains(DragOverlayTarget.Fixed.HUD_BAR))
+        assertTrue(targetsWithoutCard.contains(DragOverlayTarget.CountryLayer(0, "Japan")))
+        assertTrue(targetsWithoutCard.contains(DragOverlayTarget.CountryLayer(1, "Bangladesh")))
+
+        // Built-in vector atlas centers resolve for per-country labels
+        assertNotNull(WorldAtlasData.findCountryCenter("Bangladesh"))
+        assertNotNull(WorldAtlasData.findCountryCenter("Japan"))
+    }
+
+    @Test
+    fun mapImageExporterDimensionsAndTradeHubsWork() {
+        assertEquals(3840 to 2160, MapImageExporter.computeDimensions(AspectRatioPreset.LANDSCAPE_16_9, ImageExportResolution.UHD_4K))
+        assertEquals(2160 to 3840, MapImageExporter.computeDimensions(AspectRatioPreset.VERTICAL_9_16, ImageExportResolution.UHD_4K))
+        assertEquals(2160 to 2160, MapImageExporter.computeDimensions(AspectRatioPreset.SQUARE_1_1, ImageExportResolution.UHD_4K))
+        assertEquals(2560 to 1440, MapImageExporter.computeDimensions(AspectRatioPreset.LANDSCAPE_16_9, ImageExportResolution.QHD_2K))
+        assertEquals(1920 to 1080, MapImageExporter.computeDimensions(AspectRatioPreset.LANDSCAPE_16_9, ImageExportResolution.FHD_1080P))
+
+        assertTrue(WorldPlaces.searchPlaces("বঙ্গোপসাগর", limit = 3).any { it.nameEn == "Bay of Bengal" })
+        assertTrue(WorldPlaces.searchPlaces("আরব সাগর", limit = 3).any { it.nameEn == "Arabian Sea" })
+        assertTrue(WorldPlaces.searchPlaces("Samarkand", limit = 3).any { it.nameEn == "Samarkand" })
+        assertTrue(WorldPlaces.searchPlaces("Xi'an", limit = 3).any { it.nameEn == "Xi'an" })
     }
 }
