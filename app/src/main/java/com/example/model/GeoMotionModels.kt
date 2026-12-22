@@ -236,6 +236,11 @@ enum class MapLabelFont(val displayName: String, val bengaliName: String) {
     MINA("Mina", "মিনা (ডিজাইন)")
 }
 
+enum class PhotoPinPopOrder(val displayName: String, val bengaliName: String) {
+    STAGGERED("One by One", "একে একে পপ-আপ"),
+    SIMULTANEOUS("All Together", "একসাথে সব")
+}
+
 sealed interface DragOverlayTarget {
     val label: String
 
@@ -259,6 +264,10 @@ sealed interface DragOverlayTarget {
 
     data class MarchForceBadge(val index: Int, val forceName: String) : DragOverlayTarget {
         override val label: String get() = "$forceName Force"
+    }
+
+    data class PhotoPin(val index: Int, val pinLabel: String) : DragOverlayTarget {
+        override val label: String get() = pinLabel
     }
 }
 
@@ -337,6 +346,20 @@ data class CameraKeyframe(
     val zoom: Float,
     val bearing: Float = 0f,
     val tiltDegrees: Float = 24f
+)
+
+data class MapPhotoPin(
+    val id: String = UUID.randomUUID().toString(),
+    val imagePath: String,
+    val caption: String = "",
+    val lat: Double,
+    val lon: Double,
+    val offsetX: Float = 0f,
+    val offsetY: Float = -0.10f,
+    val sizeScale: Float = 1.0f,
+    val borderColorHex: Int = 0xFF00E5FF.toInt(),
+    val showLeaderLine: Boolean = true,
+    val customAppearFraction: Float? = null
 )
 
 data class AnimationScene(
@@ -444,7 +467,10 @@ data class AnimationScene(
     val dayNightMode: DayNightMode = DayNightMode.OFF,
     val labelFont: MapLabelFont = MapLabelFont.DEFAULT_SANS,
     // Hand-Recorded Freehand Camera Path Keyframes
-    val cameraKeyframes: List<CameraKeyframe> = emptyList()
+    val cameraKeyframes: List<CameraKeyframe> = emptyList(),
+    // Circular Pop-up Photo Pins ("ছোট ছোট গোল ছবি পপ-আপ")
+    val photoPins: List<MapPhotoPin> = emptyList(),
+    val photoPinPopOrder: PhotoPinPopOrder = PhotoPinPopOrder.STAGGERED
 )
 
 data class GpsPoint(
@@ -573,6 +599,9 @@ fun collectAvailableDragTargets(
         if (scene.startYear != null) add(DragOverlayTarget.Fixed.YEAR_TICKER)
         if (scene.blocBadgeTitle != null) add(DragOverlayTarget.Fixed.BLOC_BADGE)
         if (scene.rangeRing?.showBadge == true) add(DragOverlayTarget.Fixed.RANGE_BADGE)
+        scene.photoPins.forEachIndexed { idx, pin ->
+            add(DragOverlayTarget.PhotoPin(idx, pin.caption.ifBlank { "Photo ${idx + 1}" }))
+        }
     }
     if (showCoordinatesHud) add(DragOverlayTarget.Fixed.HUD_BAR)
     if (showCompass) add(DragOverlayTarget.Fixed.COMPASS)

@@ -1,6 +1,9 @@
 package com.example.engine
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -32,9 +35,11 @@ import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
 import com.example.model.MapLabelFont
+import com.example.model.MapPhotoPin
 import com.example.model.MapStyle
 import com.example.model.MarchingUnitLayer
 import com.example.model.MarkerStyle
+import com.example.model.PhotoPinPopOrder
 import com.example.model.RangeRingOverlay
 import com.example.model.RouteStyle
 import com.example.model.SceneType
@@ -46,6 +51,7 @@ import com.example.model.VehicleType
 import com.example.model.VideoProject
 import com.example.model.WeatherEffect
 import com.example.model.formatDurationHms
+import java.io.File
 import java.util.EnumMap
 import kotlin.math.PI
 import kotlin.math.abs
@@ -117,7 +123,36 @@ class MapCanvasRenderer(
         typeface = Typeface.MONOSPACE
     }
     private val fxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val photoShaderMatrix = Matrix()
+    private data class CachedPhotoPin(val bitmap: Bitmap, val shader: BitmapShader)
+    private val photoPinCache = object : LinkedHashMap<String, CachedPhotoPin>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedPhotoPin>?): Boolean = size > 32
+    }
     private val loadedFontCache = EnumMap<MapLabelFont, Typeface>(MapLabelFont::class.java)
+
+    private fun getCachedPhotoPin(path: String): CachedPhotoPin? {
+        photoPinCache[path]?.let { cached ->
+            if (!cached.bitmap.isRecycled) return cached
+            photoPinCache.remove(path)
+        }
+        val f = File(path)
+        if (!f.exists() || !f.isFile) return null
+        val bmp = runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(path, opts)
+        }.getOrNull() ?: return null
+        val shader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val entry = CachedPhotoPin(bmp, shader)
+        photoPinCache[path] = entry
+        return entry
+    }
 
     private fun resolveTypeface(font: MapLabelFont): Typeface {
         loadedFontCache[font]?.let { return it }
@@ -748,6 +783,15 @@ class MapCanvasRenderer(
             }
         }
 
+        // Compute exact screen-space anchors for Circular Photo Pop-up Pins before restoring canvas
+        val photoPinScreenPositions: List<FloatArray>? = activeScene?.takeIf {
+            it.photoPins.isNotEmpty() && it.sceneType != SceneType.TEXT_TITLE_CARD
+        }?.photoPins?.map { pin ->
+            floatArrayOf(projectX(pin.lon), projectY(pin.lat)).also { pts ->
+                mapToScreenMatrix.mapPoints(pts)
+            }
+        }
+
         canvas.restore()
 
         // 8b. Atmospheric Horizon Haze when tilted in 3D
@@ -823,6 +867,22 @@ class MapCanvasRenderer(
                 callout = activeScene.calloutOverlay,
                 anchorX = calloutScreenPos[0],
                 anchorY = calloutScreenPos[1],
+                progress = cam.sceneProgress,
+                timeMs = timeMs,
+                uiScale = uiScale,
+                recordBounds = !isExportMode
+            )
+        }
+
+        // 9c-2. Circular Photo Pop-up Callout Bubbles (GeoLayers / Johnny Harris Documentary Style)
+        if (activeScene != null && photoPinScreenPositions != null && activeScene.photoPins.isNotEmpty()) {
+            drawPhotoPinsOverlay(
+                canvas = canvas,
+                width = width,
+                height = height,
+                style = activeStyle,
+                scene = activeScene,
+                anchors = photoPinScreenPositions,
                 progress = cam.sceneProgress,
                 timeMs = timeMs,
                 uiScale = uiScale,
@@ -2905,6 +2965,193 @@ class MapCanvasRenderer(
         }
     }
 
+    private fun drawPhotoPinsOverlay(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        style: MapStyle,
+        scene: AnimationScene,
+        anchors: List<FloatArray>,
+        progress: Float,
+        timeMs: Long,
+        uiScale: Float = 1f,
+        recordBounds: Boolean = false
+    ) {
+        val count = scene.photoPins.size
+        val baseRadius = (minOf(width, height) * 0.068f).coerceIn(22f * uiScale, 86f * uiScale)
+        val effectiveProgress = if (!recordBounds) progress else maxOf(progress, 0.99f)
+
+        scene.photoPins.forEachIndexed { idx, pin ->
+            val anchor = anchors.getOrNull(idx) ?: return@forEachIndexed
+            val anchorX = anchor[0]
+            val anchorY = anchor[1]
+
+            // Skip completely off-screen anchors when bubble offset wouldn't bring them in view
+            val bubbleCx = anchorX + pin.offsetX * width
+            val rawBubbleCy = anchorY + pin.offsetY * height
+            val margin = baseRadius * 3.5f
+            if (bubbleCx < -margin || bubbleCx > width + margin ||
+                rawBubbleCy < -margin || rawBubbleCy > height + margin
+            ) {
+                return@forEachIndexed
+            }
+
+            // In studio editor preview (when scrubbing or paused at t=0), keep pins visible
+            // when progress is 0 so users immediately see where their newly picked photos sit!
+            val animProgress = if (recordBounds && progress <= 0.01f) 1.0f else effectiveProgress
+            val startFrac = computePhotoPinStartFraction(
+                index = idx,
+                totalCount = count,
+                popOrder = scene.photoPinPopOrder,
+                customAppearFraction = pin.customAppearFraction
+            )
+            val popScale = computePhotoPinPopScale(
+                sceneProgress = animProgress,
+                startFraction = startFrac,
+                popWindow = 0.16f
+            )
+            if (popScale <= 0.02f) return@forEachIndexed
+
+            val alphaInt = ((popScale.coerceIn(0f, 1f)) * 255f).toInt().coerceIn(0, 255)
+            val radius = (baseRadius * pin.sizeScale.coerceIn(0.55f, 2.0f) * popScale).coerceAtLeast(4f)
+            val idleBob = sin(timeMs / 560.0 + idx * 1.45).toFloat() * 2.8f * uiScale * popScale.coerceIn(0f, 1f)
+            val bubbleCy = rawBubbleCy + idleBob
+
+            val ringColor = pin.borderColorHex
+            val rgbOnly = ringColor and 0x00FFFFFF
+
+            // 1. Anchor Pulse Ring & Pin Dot on exact map location
+            if (pin.showLeaderLine) {
+                val pulseWave = ((timeMs + idx * 320L) % 1400L) / 1400f
+                val pulseR = (5f + pulseWave * 14f) * uiScale
+                strokePaint.color = rgbOnly or (((1f - pulseWave) * 185f * (alphaInt / 255f)).toInt() shl 24)
+                strokePaint.strokeWidth = 2.0f * uiScale
+                canvas.drawCircle(anchorX, anchorY, pulseR, strokePaint)
+
+                // Connecting leader line from map anchor up to bubble rim
+                val dx = bubbleCx - anchorX
+                val dy = bubbleCy - anchorY
+                val dist = sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+                if (dist > radius * 0.9f) {
+                    val edgeX = bubbleCx - (dx / dist) * (radius + 2f * uiScale)
+                    val edgeY = bubbleCy - (dy / dist) * (radius + 2f * uiScale)
+
+                    strokePaint.color = 0x99000000.toInt()
+                    strokePaint.strokeWidth = 4.2f * uiScale
+                    canvas.drawLine(anchorX, anchorY, edgeX, edgeY, strokePaint)
+
+                    strokePaint.color = rgbOnly or ((alphaInt * 0.90f).toInt() shl 24)
+                    strokePaint.strokeWidth = 2.1f * uiScale
+                    canvas.drawLine(anchorX, anchorY, edgeX, edgeY, strokePaint)
+                }
+
+                // Glowing anchor dot
+                fillPaint.color = 0xFFFFFFFF.toInt()
+                fillPaint.alpha = alphaInt
+                canvas.drawCircle(anchorX, anchorY, 4.6f * uiScale, fillPaint)
+                fillPaint.color = ringColor
+                fillPaint.alpha = alphaInt
+                canvas.drawCircle(anchorX, anchorY, 3.0f * uiScale, fillPaint)
+                fillPaint.alpha = 255
+            }
+
+            // 2. Soft dark ground drop shadow behind circle bubble
+            fillPaint.color = 0xFF000000.toInt()
+            fillPaint.alpha = (alphaInt * 0.52f).toInt()
+            canvas.drawCircle(bubbleCx, bubbleCy + 4f * uiScale, radius + 3.5f * uiScale, fillPaint)
+            fillPaint.alpha = 255
+
+            // 3. Outer atmospheric halo ring
+            strokePaint.color = rgbOnly or ((alphaInt * 0.34f).toInt() shl 24)
+            strokePaint.strokeWidth = 7.5f * uiScale
+            canvas.drawCircle(bubbleCx, bubbleCy, radius + 2.5f * uiScale, strokePaint)
+
+            // 4. Circular Photo Fill (Center-cropped crisp BitmapShader)
+            val cached = getCachedPhotoPin(pin.imagePath)
+            if (cached != null) {
+                val bw = cached.bitmap.width.toFloat().coerceAtLeast(1f)
+                val bh = cached.bitmap.height.toFloat().coerceAtLeast(1f)
+                val scale = (radius * 2f) / minOf(bw, bh)
+                val tx = bubbleCx - (bw * scale) * 0.5f
+                val ty = bubbleCy - (bh * scale) * 0.5f
+                photoShaderMatrix.reset()
+                photoShaderMatrix.setScale(scale, scale)
+                photoShaderMatrix.postTranslate(tx, ty)
+                cached.shader.setLocalMatrix(photoShaderMatrix)
+                photoPaint.shader = cached.shader
+                photoPaint.alpha = alphaInt
+                canvas.drawCircle(bubbleCx, bubbleCy, radius, photoPaint)
+                photoPaint.shader = null
+                photoPaint.alpha = 255
+            } else {
+                // Clean fallback circle if image file is unavailable
+                fillPaint.color = 0xFF1E293B.toInt()
+                fillPaint.alpha = alphaInt
+                canvas.drawCircle(bubbleCx, bubbleCy, radius, fillPaint)
+                fillPaint.alpha = 255
+                textPaint.textSize = (radius * 0.65f).coerceAtLeast(10f)
+                textPaint.color = 0xFFFFFFFF.toInt()
+                textPaint.alpha = alphaInt
+                val num = "${idx + 1}"
+                val nw = textPaint.measureText(num)
+                canvas.drawText(num, bubbleCx - nw * 0.5f, bubbleCy + textPaint.textSize * 0.35f, textPaint)
+                textPaint.alpha = 255
+            }
+
+            // 5. Crisp white inner hairline + colored outer rim
+            strokePaint.color = 0xFFFFFFFF.toInt()
+            strokePaint.alpha = alphaInt
+            strokePaint.strokeWidth = 2.0f * uiScale
+            canvas.drawCircle(bubbleCx, bubbleCy, radius - 0.8f * uiScale, strokePaint)
+
+            strokePaint.color = ringColor
+            strokePaint.alpha = alphaInt
+            strokePaint.strokeWidth = 3.2f * uiScale
+            canvas.drawCircle(bubbleCx, bubbleCy, radius + 1.2f * uiScale, strokePaint)
+            strokePaint.alpha = 255
+
+            // 6. Optional Bengali / English Caption Pill below the circle
+            var hitBottom = bubbleCy + radius + 4f * uiScale
+            var hitLeft = bubbleCx - radius - 4f * uiScale
+            var hitRight = bubbleCx + radius + 4f * uiScale
+            val caption = pin.caption.trim()
+            if (caption.isNotEmpty()) {
+                val capScale = uiScale * pin.sizeScale.coerceIn(0.65f, 1.55f) * popScale.coerceIn(0.3f, 1.15f)
+                textPaint.textSize = 13.5f * capScale
+                val tw = textPaint.measureText(caption)
+                val padX = 9f * capScale
+                val pillW = tw + padX * 2f
+                val pillH = 22f * capScale
+                val pillLeft = bubbleCx - pillW * 0.5f
+                val pillTop = bubbleCy + radius + 6f * uiScale
+                val pillRect = RectF(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH)
+
+                fillPaint.color = style.labelBgHex
+                fillPaint.alpha = (alphaInt * 0.90f).toInt()
+                canvas.drawRoundRect(pillRect, 8f * capScale, 8f * capScale, fillPaint)
+                fillPaint.alpha = 255
+
+                strokePaint.color = rgbOnly or ((alphaInt * 0.85f).toInt() shl 24)
+                strokePaint.strokeWidth = 1.5f * uiScale
+                canvas.drawRoundRect(pillRect, 8f * capScale, 8f * capScale, strokePaint)
+
+                textPaint.color = 0xFFFFFFFF.toInt()
+                textPaint.alpha = alphaInt
+                canvas.drawText(caption, pillLeft + padX, pillTop + 15.5f * capScale, textPaint)
+                textPaint.alpha = 255
+
+                hitLeft = minOf(hitLeft, pillLeft)
+                hitRight = maxOf(hitRight, pillLeft + pillW)
+                hitBottom = maxOf(hitBottom, pillTop + pillH)
+            }
+
+            if (recordBounds) {
+                val hitRect = RectF(hitLeft, bubbleCy - radius - 4f * uiScale, hitRight, hitBottom)
+                recordHitBox(DragOverlayTarget.PhotoPin(idx, caption.ifBlank { "Photo ${idx + 1}" }), hitRect)
+            }
+        }
+    }
+
     private fun drawTitleCardOverlay(
         canvas: Canvas,
         width: Float,
@@ -4525,6 +4772,40 @@ class MapCanvasRenderer(
                     k2.tiltDegrees.toDouble(), k3.tiltDegrees.toDouble(), u
                 ).toFloat().coerceIn(0f, 55f)
             )
+        }
+
+        /**
+         * Determines when a circular photo pop-up pin begins bouncing into frame (0f..0.85f).
+         */
+        fun computePhotoPinStartFraction(
+            index: Int,
+            totalCount: Int,
+            popOrder: PhotoPinPopOrder,
+            customAppearFraction: Float? = null
+        ): Float {
+            if (customAppearFraction != null) return customAppearFraction.coerceIn(0f, 0.85f)
+            if (popOrder == PhotoPinPopOrder.SIMULTANEOUS || totalCount <= 1) return 0.04f
+            val span = 0.56f
+            return (0.04f + (index.toFloat() / (totalCount - 1).coerceAtLeast(1)) * span).coerceIn(0f, 0.80f)
+        }
+
+        /**
+         * Computes elastic spring pop-out scale (overshoots slightly past 1.0 before settling)
+         * so photo bubbles bounce crisply onto the map like GeoLayers / documentary animations.
+         */
+        fun computePhotoPinPopScale(
+            sceneProgress: Float,
+            startFraction: Float,
+            popWindow: Float = 0.16f
+        ): Float {
+            if (sceneProgress <= startFraction) return 0f
+            val t = ((sceneProgress - startFraction) / popWindow.coerceAtLeast(0.05f)).coerceIn(0f, 1f)
+            if (t >= 1f) return 1f
+            // Classic easeOutBack spring overshoot curve
+            val c1 = 1.70158f
+            val c3 = c1 + 1f
+            val u = t - 1f
+            return (1f + c3 * u * u * u + c1 * u * u).coerceIn(0f, 1.25f)
         }
     }
 }

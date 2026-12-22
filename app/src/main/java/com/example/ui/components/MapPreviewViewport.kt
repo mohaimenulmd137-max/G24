@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AddRoad
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -119,6 +120,7 @@ fun MapPreviewViewport(
     onExportRecordedMp4: () -> Unit = {},
     onIsolateRecordedClip: (String) -> Unit = {},
     onDismissRecordedReady: () -> Unit = {},
+    onAddPhotoPinsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
@@ -480,6 +482,28 @@ fun MapPreviewViewport(
                         modifier = Modifier.height(32.dp).testTag("preview_mode_${mode.name}")
                     )
                 }
+                FilterChip(
+                    selected = false,
+                    onClick = onAddPhotoPinsClick,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.AddPhotoAlternate,
+                            contentDescription = "Add circular photo pins from gallery",
+                            tint = GpsEmerald,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = "+ ছবি",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GpsEmerald,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.height(32.dp).testTag("quick_add_photo_pin_button")
+                )
                 if (previewInteractionMode == PreviewInteractionMode.DRAG_LABEL) {
                     val activeScene = renderer.findSceneAt(project, currentTimeMs).second
                     val targets = collectAvailableDragTargets(

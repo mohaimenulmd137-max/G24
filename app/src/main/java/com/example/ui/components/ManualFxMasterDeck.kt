@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.AnimationScene
 import com.example.model.DayNightMode
+import com.example.model.DragOverlayTarget
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
 import com.example.model.MapLabelFont
@@ -79,6 +80,11 @@ import com.example.ui.theme.TelemetryCyan
 fun ManualFxMasterDeck(
     scene: AnimationScene,
     onUpdateScene: (AnimationScene) -> Unit,
+    onAddPhotoPinsClick: () -> Unit = {},
+    onMovePhotoPinOnMap: (DragOverlayTarget.PhotoPin) -> Unit = {},
+    onAnchorPhotoPinToCamera: (pinId: String) -> Unit = {},
+    onDeletePhotoPin: (pinId: String) -> Unit = {},
+    onClearPhotoPins: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(true) }
@@ -496,6 +502,21 @@ fun ManualFxMasterDeck(
                     }
                 }
             }
+
+            HorizontalDivider(color = StrokeSubtle)
+
+            // 4b. Circular Photo Pop-Up Pins (ফটো পিন • গোল ছবি পপ-আপ)
+            PhotoPinsControlSection(
+                scene = scene,
+                onUpdateScene = onUpdateScene,
+                onAddPhotosClick = onAddPhotoPinsClick,
+                onMovePinOnMap = onMovePhotoPinOnMap,
+                onAnchorPinToCamera = onAnchorPhotoPinToCamera,
+                onDeletePin = onDeletePhotoPin,
+                onClearAllPins = onClearPhotoPins
+            )
+
+            HorizontalDivider(color = StrokeSubtle)
 
             // 5. Clip Sound VFX Selector right in Manual Studio
             Text("Clip Sound VFX (ক্লিপের সাউন্ড ইফেক্ট)", style = MaterialTheme.typography.labelMedium, color = RouteAmber)

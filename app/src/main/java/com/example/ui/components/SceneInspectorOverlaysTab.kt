@@ -539,6 +539,10 @@ internal fun SceneTextAndPositionTab(
                         val unit = scene.dualMarchUnits.getOrNull(t.index)
                         (unit?.badgeOffsetX ?: 0f) to (unit?.badgeOffsetY ?: 0f)
                     }
+                    is DragOverlayTarget.PhotoPin -> {
+                        val pin = scene.photoPins.getOrNull(t.index)
+                        (pin?.offsetX ?: 0f) to (pin?.offsetY ?: 0f)
+                    }
                 }
 
                 Row(
@@ -575,6 +579,11 @@ internal fun SceneTextAndPositionTab(
                                 is DragOverlayTarget.MarchForceBadge -> scene.copy(
                                     dualMarchUnits = scene.dualMarchUnits.mapIndexed { i, it ->
                                         if (i == t.index) it.copy(badgeOffsetX = 0f, badgeOffsetY = 0f) else it
+                                    }
+                                )
+                                is DragOverlayTarget.PhotoPin -> scene.copy(
+                                    photoPins = scene.photoPins.mapIndexed { i, it ->
+                                        if (i == t.index) it.copy(offsetX = 0f, offsetY = -0.10f) else it
                                     }
                                 )
                             }
@@ -614,6 +623,11 @@ internal fun SceneTextAndPositionTab(
                                     if (i == t.index) it.copy(showBadge = true, badgeOffsetX = nx) else it
                                 }
                             )
+                            is DragOverlayTarget.PhotoPin -> scene.copy(
+                                photoPins = scene.photoPins.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(offsetX = nx) else it
+                                }
+                            )
                         }
                         onUpdateScene(next)
                     },
@@ -647,6 +661,11 @@ internal fun SceneTextAndPositionTab(
                             is DragOverlayTarget.MarchForceBadge -> scene.copy(
                                 dualMarchUnits = scene.dualMarchUnits.mapIndexed { i, it ->
                                     if (i == t.index) it.copy(showBadge = true, badgeOffsetY = ny) else it
+                                }
+                            )
+                            is DragOverlayTarget.PhotoPin -> scene.copy(
+                                photoPins = scene.photoPins.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(offsetY = ny) else it
                                 }
                             )
                         }

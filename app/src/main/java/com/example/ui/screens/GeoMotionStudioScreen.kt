@@ -10,6 +10,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -183,6 +184,18 @@ fun GeoMotionStudioScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importBrainFromUri(uri)
+    }
+
+    val photoPinPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8)
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importPhotoPinsFromUris(uris)
+    }
+
+    fun launchPhotoPinPicker() {
+        photoPinPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -396,7 +409,8 @@ fun GeoMotionStudioScreen(
                                     onCancelMotionRecording = { viewModel.cancelMotionRecording() },
                                     onExportRecordedMp4 = { showExportOptions = true },
                                     onIsolateRecordedClip = { viewModel.isolateRecordedClip(it) },
-                                    onDismissRecordedReady = { viewModel.dismissRecordedReadyBanner() }
+                                    onDismissRecordedReady = { viewModel.dismissRecordedReadyBanner() },
+                                    onAddPhotoPinsClick = { launchPhotoPinPicker() }
                                 )
                             }
                             StudioModeSwitcherBar(
@@ -452,7 +466,8 @@ fun GeoMotionStudioScreen(
                                     val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                                     if (hasLoc) viewModel.locationTracker.startTracking()
                                     else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                                }
+                                },
+                                onAddPhotoPinsClick = { launchPhotoPinPicker() }
                             )
                         }
                     }
@@ -490,7 +505,8 @@ fun GeoMotionStudioScreen(
                             onCancelMotionRecording = { viewModel.cancelMotionRecording() },
                             onExportRecordedMp4 = { showExportOptions = true },
                             onIsolateRecordedClip = { viewModel.isolateRecordedClip(it) },
-                            onDismissRecordedReady = { viewModel.dismissRecordedReadyBanner() }
+                            onDismissRecordedReady = { viewModel.dismissRecordedReadyBanner() },
+                            onAddPhotoPinsClick = { launchPhotoPinPicker() }
                         )
 
                         StudioModeSwitcherBar(
@@ -546,7 +562,8 @@ fun GeoMotionStudioScreen(
                                     val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                                     if (hasLoc) viewModel.locationTracker.startTracking()
                                     else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                                }
+                                },
+                                onAddPhotoPinsClick = { launchPhotoPinPicker() }
                             )
                         }
                     }
@@ -975,7 +992,8 @@ private fun ActiveTabContent(
     onOpenTeachDialog: () -> Unit,
     onExportBrain: () -> Unit,
     onImportBrain: () -> Unit,
-    onStartGps: () -> Unit
+    onStartGps: () -> Unit,
+    onAddPhotoPinsClick: () -> Unit
 ) {
     when (activeTab) {
         StudioTab.AI_BRAIN -> AiBrainPanel(
@@ -1045,7 +1063,12 @@ private fun ActiveTabContent(
             onToggleGrid = { viewModel.toggleGrid() },
             onToggleCompass = { viewModel.toggleCompass() },
             onToggleHud = { viewModel.toggleHud() },
-            onToggleBeatPulse = { viewModel.toggleBeatPulse() }
+            onToggleBeatPulse = { viewModel.toggleBeatPulse() },
+            onAddPhotoPinsClick = onAddPhotoPinsClick,
+            onMovePhotoPinOnMap = { viewModel.movePhotoPinOnMap(it) },
+            onAnchorPhotoPinToCamera = { scId, pinId -> viewModel.anchorPhotoPinToCamera(scId, pinId) },
+            onDeletePhotoPin = { scId, pinId -> viewModel.deletePhotoPin(scId, pinId) },
+            onClearPhotoPins = { viewModel.clearPhotoPins(it) }
         )
         StudioTab.LIVE_GPS -> LiveGpsPanel(
             isTracking = isGpsTracking,

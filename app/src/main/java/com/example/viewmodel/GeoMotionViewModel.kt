@@ -2,8 +2,12 @@ package com.example.viewmodel
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.ExifInterface
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.SystemClock
@@ -33,8 +37,10 @@ import com.example.model.DragOverlayTarget
 import com.example.model.ExportResolution
 import com.example.model.ExportUiState
 import com.example.model.HighlightedCountryLayer
+import com.example.model.MapPhotoPin
 import com.example.model.MapStyle
 import com.example.model.MarkerStyle
+import com.example.model.PhotoPinPopOrder
 import com.example.model.RouteStyle
 import com.example.model.RouteWaypoint
 import com.example.model.SceneType
@@ -51,12 +57,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sinh
 import kotlin.math.tan
 
@@ -971,6 +981,17 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 scene.copy(dualMarchUnits = list)
             }
+            is DragOverlayTarget.PhotoPin -> {
+                val list = scene.photoPins.toMutableList()
+                val idx = target.index
+                if (idx !in list.indices) return
+                val cur = list[idx]
+                list[idx] = cur.copy(
+                    offsetX = (cur.offsetX + ndx).coerceIn(-0.85f, 0.85f),
+                    offsetY = (cur.offsetY + ndy).coerceIn(-0.85f, 0.85f)
+                )
+                scene.copy(photoPins = list)
+            }
         }
         if (overlayDragSnapshotPending) {
             pushUndoSnapshot(_project.value)
@@ -1801,6 +1822,231 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         soundEffectsEngine.updateProject(fresh)
         persistCurrentProject()
         startPlayback()
+    }
+
+    fun importPhotoPinsFromUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val maxPinsPerScene = 12
+        val maxImportBatch = 8
+        val selectedUris = uris.take(maxImportBatch)
+        val app = getApplication<Application>()
+
+        viewModelScope.launch {
+            val savedPaths = withContext(Dispatchers.IO) {
+                val dir = File(app.filesDir, "photo_pins").apply { mkdirs() }
+                selectedUris.mapNotNull { uri -> copyAndDownscalePhotoPin(app, uri, dir, maxDim = 512) }
+            }
+            if (savedPaths.isEmpty()) {
+                _statusToast.value = "ছবিগুলো পড়া যায়নি, অন্য ছবি নির্বাচন করুন।"
+                return@launch
+            }
+
+            pausePlayback()
+            pushUndoSnapshot(_project.value)
+
+            val currentProj = _project.value
+            val (camLat, camLon) = currentCameraCoordinates()
+            val curZoom = _manualCamera.value?.zoom ?: 4.2f
+
+            val baseScene = currentProj.scenes.firstOrNull { it.id == _selectedSceneId.value }
+                ?: currentProj.scenes.firstOrNull()
+                ?: AnimationScene(
+                    sceneType = SceneType.FLY_TO_PLACE,
+                    placeName = "Photo Map",
+                    subtitle = "ছবি পপ-আপ সিন",
+                    lat = camLat,
+                    lon = camLon,
+                    zoom = curZoom,
+                    durationMs = 6_000L,
+                    transitionMs = 1_000L,
+                    accentColorHex = currentProj.mapStyle.accentHex
+                )
+
+            val existingPins = baseScene.photoPins
+            val remainingSlots = (maxPinsPerScene - existingPins.size).coerceAtLeast(0)
+            if (remainingSlots == 0) {
+                _statusToast.value = "এই সিনে সর্বোচ্চ $maxPinsPerScene টি ফটো পিন থাকতে পারে।"
+                return@launch
+            }
+
+            val anchorLat = if (_manualCamera.value != null) camLat else baseScene.lat
+            val anchorLon = if (_manualCamera.value != null) camLon else baseScene.lon
+            val palette = listOf(
+                0xFF00E5FF.toInt(),
+                0xFFFF5E7E.toInt(),
+                0xFFFFB300.toInt(),
+                0xFF00E676.toInt(),
+                0xFFFFFFFF.toInt(),
+                0xFFB388FF.toInt()
+            )
+            val pathsToAdd = savedPaths.take(remainingSlots)
+            val totalAfter = pathsToAdd.size
+
+            val newPins = pathsToAdd.mapIndexed { idx, path ->
+                val (ox, oy) = computeInitialPhotoPinOffset(idx, totalAfter, existingPins.size)
+                MapPhotoPin(
+                    imagePath = path,
+                    caption = "",
+                    lat = anchorLat,
+                    lon = anchorLon,
+                    offsetX = ox,
+                    offsetY = oy,
+                    sizeScale = if (totalAfter >= 4) 0.92f else 1.0f,
+                    borderColorHex = palette[(existingPins.size + idx) % palette.size],
+                    showLeaderLine = true
+                )
+            }
+
+            val updatedScene = baseScene.copy(photoPins = existingPins + newPins)
+            val nextScenes = if (currentProj.scenes.any { it.id == baseScene.id }) {
+                currentProj.scenes.map { if (it.id == baseScene.id) updatedScene else it }
+            } else {
+                listOf(updatedScene)
+            }
+
+            _project.value = currentProj.copy(scenes = nextScenes)
+            _selectedSceneId.value = updatedScene.id
+            val firstNewIdx = existingPins.size
+            _dragLabelTarget.value = DragOverlayTarget.PhotoPin(firstNewIdx, "ছবি ${firstNewIdx + 1}")
+            _manualCamera.value = null
+            persistCurrentProject()
+            _statusToast.value = "${newPins.size}টি গোল ফটো পিন যুক্ত হয়েছে! 'Drag Text' দিয়ে ম্যাপে সরান।"
+        }
+    }
+
+    fun deletePhotoPin(sceneId: String, pinId: String) {
+        val scene = _project.value.scenes.firstOrNull { it.id == sceneId } ?: return
+        val nextPins = scene.photoPins.filterNot { it.id == pinId }
+        if (nextPins.size == scene.photoPins.size) return
+        // Do not unlink the JPEG file here so Undo restores the photo cleanly.
+        updateScene(scene.copy(photoPins = nextPins))
+        val activeTarget = _dragLabelTarget.value
+        if (activeTarget is DragOverlayTarget.PhotoPin && activeTarget.index >= nextPins.size) {
+            _dragLabelTarget.value = if (nextPins.isNotEmpty()) {
+                val lastIdx = nextPins.lastIndex
+                DragOverlayTarget.PhotoPin(lastIdx, nextPins[lastIdx].caption.ifBlank { "ছবি ${lastIdx + 1}" })
+            } else {
+                DragOverlayTarget.Fixed.PLACE_LABEL
+            }
+        }
+        _statusToast.value = "ফটো পিন মুছে ফেলা হয়েছে।"
+    }
+
+    fun anchorPhotoPinToCamera(sceneId: String, pinId: String) {
+        val scene = _project.value.scenes.firstOrNull { it.id == sceneId } ?: return
+        val (camLat, camLon) = currentCameraCoordinates()
+        val nextPins = scene.photoPins.map { pin ->
+            if (pin.id == pinId) {
+                pin.copy(lat = camLat, lon = camLon, offsetX = 0f, offsetY = -0.10f)
+            } else {
+                pin
+            }
+        }
+        updateScene(scene.copy(photoPins = nextPins))
+        _statusToast.value = "ফটো পিন বর্তমান ক্যামেরার স্থানে পিন করা হয়েছে!"
+    }
+
+    fun clearPhotoPins(sceneId: String) {
+        val scene = _project.value.scenes.firstOrNull { it.id == sceneId } ?: return
+        if (scene.photoPins.isEmpty()) return
+        updateScene(scene.copy(photoPins = emptyList()))
+        if (_dragLabelTarget.value is DragOverlayTarget.PhotoPin) {
+            _dragLabelTarget.value = DragOverlayTarget.Fixed.PLACE_LABEL
+        }
+        _statusToast.value = "সব ফটো পিন মুছে ফেলা হয়েছে।"
+    }
+
+    fun movePhotoPinOnMap(target: DragOverlayTarget.PhotoPin) {
+        _previewInteractionMode.value = PreviewInteractionMode.DRAG_LABEL
+        _dragLabelTarget.value = target
+        _statusToast.value = "আঙুল দিয়ে '${target.label}' ম্যাপে টেনে সরান!"
+    }
+
+    private fun computeInitialPhotoPinOffset(batchIdx: Int, batchCount: Int, existingCount: Int): Pair<Float, Float> {
+        if (batchCount == 1 && existingCount == 0) return 0f to -0.10f
+        if (batchCount == 2 && existingCount == 0) {
+            return if (batchIdx == 0) (-0.15f to -0.09f) else (0.15f to -0.09f)
+        }
+        val ringBoost = if (existingCount > 0) (existingCount % 3) * 0.04f else 0f
+        val startDeg = -155.0
+        val endDeg = -25.0
+        val t = if (batchCount <= 1) 0.5 else batchIdx.toDouble() / (batchCount - 1).toDouble()
+        val angleRad = Math.toRadians(startDeg + (endDeg - startDeg) * t)
+        val rx = 0.24f + ringBoost
+        val ry = 0.17f + ringBoost * 0.7f
+        val ox = (cos(angleRad) * rx).toFloat().coerceIn(-0.42f, 0.42f)
+        val oy = (sin(angleRad) * ry - 0.02f).toFloat().coerceIn(-0.36f, 0.20f)
+        return ox to oy
+    }
+
+    private fun copyAndDownscalePhotoPin(
+        app: Application,
+        uri: Uri,
+        targetDir: File,
+        maxDim: Int
+    ): String? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            app.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: return null
+
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > maxDim * 2 || bounds.outHeight / sampleSize > maxDim * 2) {
+                sampleSize *= 2
+            }
+
+            val decoded = app.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(
+                    stream,
+                    null,
+                    BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                )
+            } ?: return null
+
+            val rotationDeg = readExifRotationDegrees(app, uri)
+            val oriented = if (rotationDeg != 0f) {
+                val matrix = Matrix().apply { postRotate(rotationDeg) }
+                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            val largest = maxOf(oriented.width, oriented.height)
+            val finalBmp = if (largest > maxDim) {
+                val scale = maxDim.toFloat() / largest.toFloat()
+                val nw = (oriented.width * scale).toInt().coerceAtLeast(1)
+                val nh = (oriented.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(oriented, nw, nh, true).also {
+                    if (it !== oriented) oriented.recycle()
+                }
+            } else {
+                oriented
+            }
+
+            val outFile = File(targetDir, "pin_${UUID.randomUUID()}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+            }
+            finalBmp.recycle()
+            outFile.absolutePath
+        }.getOrNull()
+    }
+
+    private fun readExifRotationDegrees(app: Application, uri: Uri): Float {
+        return runCatching {
+            app.contentResolver.openInputStream(uri)?.use { stream ->
+                when (ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        }.getOrDefault(0f)
     }
 
     private fun persistCurrentProject() {

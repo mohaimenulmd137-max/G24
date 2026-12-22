@@ -89,6 +89,11 @@ fun TimelineEditorPanel(
     onToggleCompass: () -> Unit,
     onToggleHud: () -> Unit,
     onToggleBeatPulse: () -> Unit,
+    onAddPhotoPinsClick: () -> Unit = {},
+    onMovePhotoPinOnMap: (DragOverlayTarget.PhotoPin) -> Unit = {},
+    onAnchorPhotoPinToCamera: (sceneId: String, pinId: String) -> Unit = { _, _ -> },
+    onDeletePhotoPin: (sceneId: String, pinId: String) -> Unit = { _, _ -> },
+    onClearPhotoPins: (sceneId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val selectedIdx = project.scenes.indexOfFirst { it.id == selectedSceneId }
@@ -285,7 +290,12 @@ fun TimelineEditorPanel(
                     // Unified All-Effects Manual Control Center ("সব ইফেক্ট ম্যানুয়াল কন্ট্রোল")
                     ManualFxMasterDeck(
                         scene = selectedScene,
-                        onUpdateScene = onUpdateScene
+                        onUpdateScene = onUpdateScene,
+                        onAddPhotoPinsClick = onAddPhotoPinsClick,
+                        onMovePhotoPinOnMap = onMovePhotoPinOnMap,
+                        onAnchorPhotoPinToCamera = { pinId -> onAnchorPhotoPinToCamera(selectedScene.id, pinId) },
+                        onDeletePhotoPin = { pinId -> onDeletePhotoPin(selectedScene.id, pinId) },
+                        onClearPhotoPins = { onClearPhotoPins(selectedScene.id) }
                     )
 
                     // 5-Tab Full Manual Inspector (Route & Road | Time & Cam | Borders | Text & Pos | Compare)

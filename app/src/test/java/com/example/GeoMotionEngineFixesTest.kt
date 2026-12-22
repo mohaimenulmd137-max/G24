@@ -14,7 +14,9 @@ import com.example.model.DragOverlayTarget
 import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
 import com.example.model.MapLabelFont
+import com.example.model.MapPhotoPin
 import com.example.model.MarchingUnitLayer
+import com.example.model.PhotoPinPopOrder
 import com.example.model.RangeRingOverlay
 import com.example.model.SceneType
 import com.example.model.SfxStyle
@@ -396,5 +398,42 @@ class GeoMotionEngineFixesTest {
         val dragTargets = collectAvailableDragTargets(recScene, showCoordinatesHud = true, showCompass = false)
         assertFalse(dragTargets.contains(DragOverlayTarget.Fixed.PLACE_LABEL))
         assertTrue(dragTargets.contains(DragOverlayTarget.Fixed.HUD_BAR))
+    }
+
+    @Test
+    fun circularPhotoPinsTimingSpringAndDragTargetsWork() {
+        // Staggered order spaces 4 pins evenly across 0.04..0.60
+        val s0 = MapCanvasRenderer.computePhotoPinStartFraction(0, 4, PhotoPinPopOrder.STAGGERED)
+        val s1 = MapCanvasRenderer.computePhotoPinStartFraction(1, 4, PhotoPinPopOrder.STAGGERED)
+        val s3 = MapCanvasRenderer.computePhotoPinStartFraction(3, 4, PhotoPinPopOrder.STAGGERED)
+        assertEquals(0.04f, s0, 0.001f)
+        assertTrue(s1 > s0 && s3 > s1)
+        assertEquals(0.60f, s3, 0.001f)
+
+        // Simultaneous order starts every pin at 0.04f
+        assertEquals(0.04f, MapCanvasRenderer.computePhotoPinStartFraction(2, 4, PhotoPinPopOrder.SIMULTANEOUS), 0.001f)
+
+        // Custom fraction overrides popOrder cleanly
+        assertEquals(0.45f, MapCanvasRenderer.computePhotoPinStartFraction(0, 4, PhotoPinPopOrder.STAGGERED, customAppearFraction = 0.45f), 0.001f)
+
+        // Spring overshoot curve: 0 before start, > 1.0 mid-bounce, 1.0 settled
+        assertEquals(0f, MapCanvasRenderer.computePhotoPinPopScale(0.10f, startFraction = 0.20f), 0.001f)
+        val midBounce = MapCanvasRenderer.computePhotoPinPopScale(0.30f, startFraction = 0.20f, popWindow = 0.16f)
+        assertTrue("Expected spring overshoot > 1.0 mid-pop, got $midBounce", midBounce > 1.0f && midBounce <= 1.25f)
+        assertEquals(1.0f, MapCanvasRenderer.computePhotoPinPopScale(0.50f, startFraction = 0.20f, popWindow = 0.16f), 0.001f)
+
+        // Drag targets register every circular photo pin with caption or fallback name
+        val pinScene = AnimationScene(
+            placeName = "Dhaka",
+            lat = 23.81,
+            lon = 90.41,
+            photoPins = listOf(
+                MapPhotoPin(imagePath = "/tmp/p1.jpg", caption = "লালবাগ", lat = 23.81, lon = 90.41),
+                MapPhotoPin(imagePath = "/tmp/p2.jpg", caption = "", lat = 23.81, lon = 90.41)
+            )
+        )
+        val targets = collectAvailableDragTargets(pinScene, showCoordinatesHud = false, showCompass = false)
+        assertTrue(targets.contains(DragOverlayTarget.PhotoPin(0, "লালবাগ")))
+        assertTrue(targets.any { it is DragOverlayTarget.PhotoPin && it.index == 1 })
     }
 }

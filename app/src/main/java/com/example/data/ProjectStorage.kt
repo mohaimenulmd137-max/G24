@@ -15,9 +15,11 @@ import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
 import com.example.model.MapLabelFont
+import com.example.model.MapPhotoPin
 import com.example.model.MapStyle
 import com.example.model.MarchingUnitLayer
 import com.example.model.MarkerStyle
+import com.example.model.PhotoPinPopOrder
 import com.example.model.RangeRingOverlay
 import com.example.model.RouteStyle
 import com.example.model.RouteWaypoint
@@ -270,6 +272,28 @@ class ProjectStorage(private val context: Context) {
                         })
                     }
                     put("cameraKeyframes", kfArr)
+                }
+                put("photoPinPopOrder", s.photoPinPopOrder.name)
+                if (s.photoPins.isNotEmpty()) {
+                    val ppArr = JSONArray()
+                    s.photoPins.forEach { pin ->
+                        ppArr.put(JSONObject().apply {
+                            put("id", pin.id)
+                            put("imagePath", pin.imagePath)
+                            put("caption", pin.caption)
+                            put("lat", pin.lat)
+                            put("lon", pin.lon)
+                            put("offsetX", pin.offsetX.toDouble())
+                            put("offsetY", pin.offsetY.toDouble())
+                            put("sizeScale", pin.sizeScale.toDouble())
+                            put("borderColorHex", pin.borderColorHex)
+                            put("showLeaderLine", pin.showLeaderLine)
+                            if (pin.customAppearFraction != null) {
+                                put("customAppearFraction", pin.customAppearFraction.toDouble())
+                            }
+                        })
+                    }
+                    put("photoPins", ppArr)
                 }
             })
         }
@@ -531,6 +555,30 @@ class ProjectStorage(private val context: Context) {
                                 zoom = kf.optDouble("z", 6.0).toFloat().coerceIn(1.2f, 17.5f),
                                 bearing = kf.optDouble("b", 0.0).toFloat(),
                                 tiltDegrees = kf.optDouble("tilt", 24.0).toFloat().coerceIn(0f, 55f)
+                            )
+                        }
+                    },
+                    photoPinPopOrder = runCatching {
+                        PhotoPinPopOrder.valueOf(s.optString("photoPinPopOrder", PhotoPinPopOrder.STAGGERED.name))
+                    }.getOrDefault(PhotoPinPopOrder.STAGGERED),
+                    photoPins = (s.optJSONArray("photoPins") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).mapNotNull { idx ->
+                            val pp = arr.optJSONObject(idx) ?: return@mapNotNull null
+                            val imgPath = pp.optString("imagePath", "").ifBlank { return@mapNotNull null }
+                            MapPhotoPin(
+                                id = pp.optString("id", java.util.UUID.randomUUID().toString()),
+                                imagePath = imgPath,
+                                caption = pp.optString("caption", ""),
+                                lat = pp.optDouble("lat", 0.0).coerceIn(-85.0, 85.0),
+                                lon = pp.optDouble("lon", 0.0).coerceIn(-180.0, 180.0),
+                                offsetX = pp.optDouble("offsetX", 0.0).toFloat().coerceIn(-0.85f, 0.85f),
+                                offsetY = pp.optDouble("offsetY", -0.10).toFloat().coerceIn(-0.85f, 0.85f),
+                                sizeScale = pp.optDouble("sizeScale", 1.0).toFloat().coerceIn(0.55f, 2.0f),
+                                borderColorHex = pp.optInt("borderColorHex", 0xFF00E5FF.toInt()),
+                                showLeaderLine = pp.optBoolean("showLeaderLine", true),
+                                customAppearFraction = if (pp.has("customAppearFraction")) {
+                                    pp.optDouble("customAppearFraction", 0.0).toFloat().coerceIn(0f, 0.88f)
+                                } else null
                             )
                         }
                     }
