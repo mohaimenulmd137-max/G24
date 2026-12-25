@@ -129,6 +129,9 @@ class MapCanvasRenderer(
     private val photoPinCache = object : LinkedHashMap<String, CachedPhotoPin>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedPhotoPin>?): Boolean = size > 32
     }
+    private val cutawayBitmapCache = object : LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 8
+    }
     private val loadedFontCache = EnumMap<MapLabelFont, Typeface>(MapLabelFont::class.java)
 
     private fun getCachedPhotoPin(path: String): CachedPhotoPin? {
@@ -152,6 +155,26 @@ class MapCanvasRenderer(
         val entry = CachedPhotoPin(bmp, shader)
         photoPinCache[path] = entry
         return entry
+    }
+
+    private fun getCachedCutawayBitmap(path: String): Bitmap? {
+        cutawayBitmapCache[path]?.let { cached ->
+            if (!cached.isRecycled) return cached
+            cutawayBitmapCache.remove(path)
+        }
+        val f = File(path)
+        if (!f.exists() || !f.isFile) return null
+        val bmp = runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 1080 || bounds.outHeight / sample > 1080) {
+                sample *= 2
+            }
+            BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+        }.getOrNull() ?: return null
+        cutawayBitmapCache[path] = bmp
+        return bmp
     }
 
     private fun resolveTypeface(font: MapLabelFont): Typeface {
@@ -774,6 +797,63 @@ class MapCanvasRenderer(
             )
         }
 
+        // 8d-map. Custom Shaded Polygon Zones (e.g., 65% Permafrost Belt, Arctic Tundra, Yamal Zone)
+        val zoneLabelAnchors: List<Pair<Int, FloatArray>>? = activeScene?.takeIf {
+            it.customZones.isNotEmpty() && it.sceneType != SceneType.TEXT_TITLE_CARD
+        }?.let { sc ->
+            val anchors = mutableListOf<Pair<Int, FloatArray>>()
+            sc.customZones.forEachIndexed { idx, zone ->
+                if (zone.points.size >= 3) {
+                    val zonePath = Path()
+                    var sumX = 0f
+                    var sumY = 0f
+                    zone.points.forEachIndexed { pi, pt ->
+                        val px = projectX(pt.lon)
+                        val py = projectY(pt.lat)
+                        sumX += px
+                        sumY += py
+                        if (pi == 0) zonePath.moveTo(px, py) else zonePath.lineTo(px, py)
+                    }
+                    zonePath.close()
+                    val cx = sumX / zone.points.size
+                    val cy = sumY / zone.points.size
+                    val fillAlphaInt = (zone.fillAlpha.coerceIn(0.05f, 0.75f) * 255f).toInt()
+                    fillPaint.style = Paint.Style.FILL
+                    fillPaint.shader = null
+                    fillPaint.color = (fillAlphaInt shl 24) or (zone.fillColorHex and 0x00FFFFFF)
+                    canvas.drawPath(zonePath, fillPaint)
+
+                    strokePaint.pathEffect = DashPathEffect(floatArrayOf(10f * uiScale, 6f * uiScale), (timeMs / 45f) % 16f)
+                    strokePaint.strokeWidth = 2.6f * uiScale
+                    strokePaint.color = zone.strokeColorHex
+                    canvas.drawPath(zonePath, strokePaint)
+                    strokePaint.pathEffect = null
+
+                    if (zone.showLabel) {
+                        val pts = floatArrayOf(cx, cy)
+                        mapToScreenMatrix.mapPoints(pts)
+                        anchors.add(idx to pts)
+                    }
+                } else if (zone.points.isNotEmpty()) {
+                    // In-progress drawing preview dots & line segments
+                    strokePaint.pathEffect = null
+                    strokePaint.strokeWidth = 2.4f * uiScale
+                    strokePaint.color = zone.strokeColorHex
+                    val draftPath = Path()
+                    zone.points.forEachIndexed { pi, pt ->
+                        val px = projectX(pt.lon)
+                        val py = projectY(pt.lat)
+                        if (pi == 0) draftPath.moveTo(px, py) else draftPath.lineTo(px, py)
+                        fillPaint.style = Paint.Style.FILL
+                        fillPaint.color = zone.strokeColorHex
+                        canvas.drawCircle(px, py, 5.5f * uiScale, fillPaint)
+                    }
+                    if (zone.points.size >= 2) canvas.drawPath(draftPath, strokePaint)
+                }
+            }
+            anchors
+        }
+
         // Compute exact screen-space anchor for Callout / Alert Arrow before restoring canvas
         val calloutScreenPos: FloatArray? = activeScene?.calloutOverlay?.let { co ->
             val targetLon = co.targetLon ?: activeScene.lon
@@ -788,6 +868,15 @@ class MapCanvasRenderer(
             it.photoPins.isNotEmpty() && it.sceneType != SceneType.TEXT_TITLE_CARD
         }?.photoPins?.map { pin ->
             floatArrayOf(projectX(pin.lon), projectY(pin.lat)).also { pts ->
+                mapToScreenMatrix.mapPoints(pts)
+            }
+        }
+
+        // Compute exact screen-space anchors for Documentary Vector Icon Markers
+        val iconMarkerScreenPositions: List<FloatArray>? = activeScene?.takeIf {
+            it.iconMarkers.isNotEmpty() && it.sceneType != SceneType.TEXT_TITLE_CARD
+        }?.iconMarkers?.map { marker ->
+            floatArrayOf(projectX(marker.lon), projectY(marker.lat)).also { pts ->
                 mapToScreenMatrix.mapPoints(pts)
             }
         }
@@ -890,6 +979,97 @@ class MapCanvasRenderer(
             )
         }
 
+        // 9c-3. Custom Zone Region Labels (screen-space upright & draggable)
+        if (activeScene != null && !zoneLabelAnchors.isNullOrEmpty()) {
+            val zTypeface = resolveTypeface(activeScene.labelFont)
+            zoneLabelAnchors.forEach { (idx, anchor) ->
+                val zone = activeScene.customZones.getOrNull(idx) ?: return@forEach
+                val lx = (anchor[0] + zone.labelOffsetX * width).coerceIn(48f * uiScale, width - 48f * uiScale)
+                val ly = (anchor[1] + zone.labelOffsetY * height).coerceIn(36f * uiScale, height - 36f * uiScale)
+                val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = zTypeface
+                    textSize = 12.5f * uiScale
+                    color = 0xFFFFFFFF.toInt()
+                    textAlign = Paint.Align.CENTER
+                }
+                val tw = tp.measureText(zone.name)
+                val padX = 11f * uiScale
+                val padY = 5.5f * uiScale
+                val pill = RectF(lx - tw * 0.5f - padX, ly - tp.textSize * 0.8f - padY, lx + tw * 0.5f + padX, ly + tp.descent() + padY)
+                fillPaint.style = Paint.Style.FILL
+                fillPaint.shader = null
+                fillPaint.color = 0xCC091322.toInt()
+                canvas.drawRoundRect(pill, 9f * uiScale, 9f * uiScale, fillPaint)
+                strokePaint.pathEffect = null
+                strokePaint.strokeWidth = 1.6f * uiScale
+                strokePaint.color = zone.strokeColorHex
+                canvas.drawRoundRect(pill, 9f * uiScale, 9f * uiScale, strokePaint)
+                canvas.drawText(zone.name, lx, ly, tp)
+                if (!isExportMode) {
+                    recordHitBox(DragOverlayTarget.ZoneLabel(idx, zone.name.ifBlank { "Zone ${idx + 1}" }), pill)
+                }
+            }
+        }
+
+        // 9c-4. Documentary Vector Icon Markers (Biohazard, Nuclear, Gas, Thermometer, Reindeer...)
+        if (activeScene != null && iconMarkerScreenPositions != null && activeScene.iconMarkers.isNotEmpty()) {
+            val mTypeface = resolveTypeface(activeScene.labelFont)
+            activeScene.iconMarkers.forEachIndexed { idx, marker ->
+                val anchor = iconMarkerScreenPositions.getOrNull(idx) ?: return@forEachIndexed
+                val startFrac = (0.06f + idx * 0.12f).coerceAtMost(0.65f)
+                val popScale = if (!isExportMode && cam.sceneProgress <= 0.01f) 1f else computePhotoPinPopScale(cam.sceneProgress, startFrac, 0.16f)
+                if (popScale <= 0.01f) return@forEachIndexed
+                val cx = (anchor[0] + marker.offsetX * width).coerceIn(32f * uiScale, width - 32f * uiScale)
+                val cy = (anchor[1] + marker.offsetY * height).coerceIn(32f * uiScale, height - 32f * uiScale)
+                val radius = (22f * uiScale * marker.sizeScale.coerceIn(0.55f, 2.2f) * popScale)
+
+                if (marker.showPulseRing) {
+                    val pulse = ((timeMs / 1200f + idx * 0.35f) % 1f)
+                    strokePaint.pathEffect = null
+                    strokePaint.strokeWidth = 2.2f * uiScale
+                    val pAlpha = ((1f - pulse) * 165f).toInt().coerceIn(0, 165)
+                    strokePaint.color = (pAlpha shl 24) or (marker.colorHex and 0x00FFFFFF)
+                    canvas.drawCircle(cx, cy, radius * (1.0f + pulse * 0.72f), strokePaint)
+                }
+
+                fillPaint.style = Paint.Style.FILL
+                fillPaint.shader = null
+                fillPaint.color = 0xE6080E1A.toInt()
+                canvas.drawCircle(cx, cy, radius, fillPaint)
+                strokePaint.strokeWidth = 2.4f * uiScale
+                strokePaint.color = marker.colorHex
+                canvas.drawCircle(cx, cy, radius, strokePaint)
+
+                canvas.save()
+                canvas.translate(cx, cy)
+                DocumentaryOverlayRenderer.drawIconSymbol(canvas, marker.iconType, radius * 0.72f, marker.colorHex)
+                canvas.restore()
+
+                var hitBottom = cy + radius
+                if (marker.label.isNotBlank()) {
+                    val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = mTypeface
+                        textSize = 10.5f * uiScale
+                        color = 0xFFFFFFFF.toInt()
+                        textAlign = Paint.Align.CENTER
+                    }
+                    val tw = tp.measureText(marker.label)
+                    val pyTop = cy + radius + 3f * uiScale
+                    val pill = RectF(cx - tw * 0.5f - 7f * uiScale, pyTop, cx + tw * 0.5f + 7f * uiScale, pyTop + tp.textSize + 6f * uiScale)
+                    fillPaint.color = 0xCC091322.toInt()
+                    canvas.drawRoundRect(pill, 6f * uiScale, 6f * uiScale, fillPaint)
+                    canvas.drawText(marker.label, cx, pyTop + tp.textSize + 1f * uiScale, tp)
+                    hitBottom = pill.bottom
+                }
+                if (!isExportMode) {
+                    recordHitBox(
+                        DragOverlayTarget.IconMarker(idx, marker.label.ifBlank { marker.iconType.bengaliName }),
+                        RectF(cx - radius, cy - radius, cx + radius, hitBottom)
+                    )
+                }
+            }
+        }
+
         // 9d. YouTube Pro Documentary Overlays: Year Ticker, Alliance Bloc Pill, Hook Banner & Lower-Third
         if (activeScene != null) {
             if (activeScene.startYear != null) {
@@ -970,6 +1150,21 @@ class MapCanvasRenderer(
                     recordBounds = !isExportMode
                 )
             }
+            // 9e. Full-Screen / Side-Panel Infographic Image Cutaway Card
+            activeScene.cutawayCard?.let { card ->
+                val bmp = getCachedCutawayBitmap(card.imagePath)
+                DocumentaryOverlayRenderer.drawCutawayCardOverlay(
+                    canvas = canvas,
+                    width = width,
+                    height = height,
+                    card = card,
+                    bitmap = bmp,
+                    sceneProgress = cam.sceneProgress,
+                    isPreviewIdle = !isExportMode && cam.sceneProgress <= 0.01f,
+                    uiScale = uiScale,
+                    typeface = resolveTypeface(activeScene.labelFont)
+                )
+            }
             if (activeScene.cinematicFrame && activeScene.sceneType != SceneType.BLANK_PAUSE) {
                 drawCinematicFrameOverlay(
                     canvas = canvas,
@@ -977,6 +1172,23 @@ class MapCanvasRenderer(
                     height = height,
                     progress = cam.sceneProgress,
                     uiScale = uiScale
+                )
+            }
+        }
+
+        // 9f. Timed Bengali Subtitles Overlay
+        if (project.showSubtitles && project.subtitleCues.isNotEmpty()) {
+            val activeCue = SubtitleAndStoryboardEngine.findActiveCue(project.subtitleCues, timeMs)
+            if (activeCue != null) {
+                val activeFont = activeScene?.labelFont ?: MapLabelFont.DEFAULT_SANS
+                DocumentaryOverlayRenderer.drawSubtitleOverlay(
+                    canvas = canvas,
+                    width = width,
+                    height = height,
+                    cue = activeCue,
+                    cinematicFrame = activeScene?.cinematicFrame == true,
+                    uiScale = uiScale,
+                    typeface = resolveTypeface(activeFont)
                 )
             }
         }
@@ -4217,6 +4429,14 @@ class MapCanvasRenderer(
         uiScale: Float
     ) {
         val timeSec = timeMs / 1000f
+        if (weather == WeatherEffect.SNOW) {
+            DocumentaryOverlayRenderer.drawSnowEffect(canvas, width, height, timeMs, uiScale)
+            return
+        }
+        if (weather == WeatherEffect.HEATWAVE) {
+            DocumentaryOverlayRenderer.drawHeatwaveEffect(canvas, width, height, timeMs, uiScale)
+            return
+        }
         if (weather == WeatherEffect.RAIN || weather == WeatherEffect.STORM) {
             // Subtle moody overcast sky tint
             fxPaint.style = Paint.Style.FILL
@@ -4230,7 +4450,7 @@ class MapCanvasRenderer(
             WeatherEffect.CLOUDS -> 11
             WeatherEffect.RAIN -> 9
             WeatherEffect.STORM -> 14
-            WeatherEffect.NONE -> 0
+            else -> 0
         }
         val wrapW = width + 320f * uiScale
         fxPaint.style = Paint.Style.FILL
@@ -4249,7 +4469,7 @@ class MapCanvasRenderer(
                 WeatherEffect.CLOUDS -> 40
                 WeatherEffect.RAIN -> 44
                 WeatherEffect.STORM -> 66
-                WeatherEffect.NONE -> 0
+                else -> 0
             }
             fxPaint.color = (shadowAlpha shl 24) or 0x00020612
             drawCloudCluster(canvas, cx + 16f * scale, cy + 20f * scale, scale, fxPaint)
@@ -4259,7 +4479,7 @@ class MapCanvasRenderer(
                 WeatherEffect.CLOUDS -> 0x62F8FAFC
                 WeatherEffect.RAIN -> 0x4ACBD5E1
                 WeatherEffect.STORM -> 0x5E64748B
-                WeatherEffect.NONE -> 0
+                else -> 0
             }
             fxPaint.color = bodyColor
             drawCloudCluster(canvas, cx, cy, scale, fxPaint)

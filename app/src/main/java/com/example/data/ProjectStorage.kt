@@ -2,18 +2,24 @@ package com.example.data
 
 import android.content.Context
 import com.example.model.ActionSpeed
+import com.example.model.AmbientSoundMood
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.AudioTrackInfo
 import com.example.model.CameraFocusMode
 import com.example.model.CameraKeyframe
+import com.example.model.CustomPolygonZone
+import com.example.model.CutawayImageCard
+import com.example.model.CutawayLayoutStyle
 import com.example.model.DayNightMode
+import com.example.model.DocumentaryIconType
 import com.example.model.EasingCurve
 import com.example.model.GpsPoint
 import com.example.model.HighlightStyle
 import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
+import com.example.model.MapIconMarker
 import com.example.model.MapLabelFont
 import com.example.model.MapPhotoPin
 import com.example.model.MapStyle
@@ -26,6 +32,7 @@ import com.example.model.RouteWaypoint
 import com.example.model.SceneType
 import com.example.model.SfxStyle
 import com.example.model.StatCounterOverlay
+import com.example.model.SubtitleCue
 import com.example.data.StatMetric
 import com.example.model.TrailDirection
 import com.example.model.TrailLineStyle
@@ -81,6 +88,21 @@ class ProjectStorage(private val context: Context) {
         put("sfxEnabled", p.sfxEnabled)
         put("sfxVolume", p.sfxVolume.toDouble())
         put("musicVolume", p.musicVolume.toDouble())
+        put("autoDuckMusic", p.autoDuckMusic)
+        put("ambientSoundMood", p.ambientSoundMood.name)
+        put("showSubtitles", p.showSubtitles)
+        if (p.subtitleCues.isNotEmpty()) {
+            val subArr = JSONArray()
+            p.subtitleCues.forEach { cue ->
+                subArr.put(JSONObject().apply {
+                    put("id", cue.id)
+                    put("startMs", cue.startMs)
+                    put("endMs", cue.endMs)
+                    put("text", cue.text)
+                })
+            }
+            put("subtitleCues", subArr)
+        }
         put("lastModifiedMs", p.lastModifiedMs)
 
         val scArr = JSONArray()
@@ -294,6 +316,60 @@ class ProjectStorage(private val context: Context) {
                         })
                     }
                     put("photoPins", ppArr)
+                }
+                if (s.customZones.isNotEmpty()) {
+                    val czArr = JSONArray()
+                    s.customZones.forEach { zone ->
+                        czArr.put(JSONObject().apply {
+                            put("id", zone.id)
+                            put("name", zone.name)
+                            put("fillColorHex", zone.fillColorHex)
+                            put("strokeColorHex", zone.strokeColorHex)
+                            put("fillAlpha", zone.fillAlpha.toDouble())
+                            put("showLabel", zone.showLabel)
+                            put("labelOffsetX", zone.labelOffsetX.toDouble())
+                            put("labelOffsetY", zone.labelOffsetY.toDouble())
+                            val ptArr = JSONArray()
+                            zone.points.forEach { pt ->
+                                ptArr.put(JSONObject().apply {
+                                    put("lat", pt.lat)
+                                    put("lon", pt.lon)
+                                    put("name", pt.name)
+                                })
+                            }
+                            put("points", ptArr)
+                        })
+                    }
+                    put("customZones", czArr)
+                }
+                if (s.iconMarkers.isNotEmpty()) {
+                    val imArr = JSONArray()
+                    s.iconMarkers.forEach { m ->
+                        imArr.put(JSONObject().apply {
+                            put("id", m.id)
+                            put("iconType", m.iconType.name)
+                            put("label", m.label)
+                            put("lat", m.lat)
+                            put("lon", m.lon)
+                            put("offsetX", m.offsetX.toDouble())
+                            put("offsetY", m.offsetY.toDouble())
+                            put("sizeScale", m.sizeScale.toDouble())
+                            put("colorHex", m.colorHex)
+                            put("showPulseRing", m.showPulseRing)
+                        })
+                    }
+                    put("iconMarkers", imArr)
+                }
+                s.cutawayCard?.let { card ->
+                    put("cutawayCard", JSONObject().apply {
+                        put("id", card.id)
+                        put("imagePath", card.imagePath)
+                        put("title", card.title)
+                        put("bodyText", card.bodyText)
+                        put("startFraction", card.startFraction.toDouble())
+                        put("endFraction", card.endFraction.toDouble())
+                        put("layoutStyle", card.layoutStyle.name)
+                    })
                 }
             })
         }
@@ -581,6 +657,66 @@ class ProjectStorage(private val context: Context) {
                                 } else null
                             )
                         }
+                    },
+                    customZones = (s.optJSONArray("customZones") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).mapNotNull { idx ->
+                            val zo = arr.optJSONObject(idx) ?: return@mapNotNull null
+                            val ptArr = zo.optJSONArray("points") ?: JSONArray()
+                            val pts = (0 until ptArr.length()).mapNotNull { k ->
+                                val p = ptArr.optJSONObject(k) ?: return@mapNotNull null
+                                RouteWaypoint(
+                                    name = p.optString("name", ""),
+                                    lat = p.optDouble("lat", 0.0).coerceIn(-85.0, 85.0),
+                                    lon = p.optDouble("lon", 0.0).coerceIn(-180.0, 180.0)
+                                )
+                            }
+                            if (pts.isEmpty()) return@mapNotNull null
+                            CustomPolygonZone(
+                                id = zo.optString("id", java.util.UUID.randomUUID().toString()),
+                                name = zo.optString("name", "Zone ${idx + 1}"),
+                                points = pts,
+                                fillColorHex = zo.optInt("fillColorHex", 0xFF38BDF8.toInt()),
+                                strokeColorHex = zo.optInt("strokeColorHex", 0xFF00E5FF.toInt()),
+                                fillAlpha = zo.optDouble("fillAlpha", 0.28).toFloat().coerceIn(0.05f, 0.75f),
+                                showLabel = zo.optBoolean("showLabel", true),
+                                labelOffsetX = zo.optDouble("labelOffsetX", 0.0).toFloat().coerceIn(-0.85f, 0.85f),
+                                labelOffsetY = zo.optDouble("labelOffsetY", 0.0).toFloat().coerceIn(-0.85f, 0.85f)
+                            )
+                        }
+                    },
+                    iconMarkers = (s.optJSONArray("iconMarkers") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).mapNotNull { idx ->
+                            val mo = arr.optJSONObject(idx) ?: return@mapNotNull null
+                            val iconType = runCatching {
+                                DocumentaryIconType.valueOf(mo.optString("iconType", DocumentaryIconType.WARNING.name))
+                            }.getOrDefault(DocumentaryIconType.WARNING)
+                            MapIconMarker(
+                                id = mo.optString("id", java.util.UUID.randomUUID().toString()),
+                                iconType = iconType,
+                                label = mo.optString("label", ""),
+                                lat = mo.optDouble("lat", 0.0).coerceIn(-85.0, 85.0),
+                                lon = mo.optDouble("lon", 0.0).coerceIn(-180.0, 180.0),
+                                offsetX = mo.optDouble("offsetX", 0.0).toFloat().coerceIn(-0.85f, 0.85f),
+                                offsetY = mo.optDouble("offsetY", -0.06).toFloat().coerceIn(-0.85f, 0.85f),
+                                sizeScale = mo.optDouble("sizeScale", 1.0).toFloat().coerceIn(0.55f, 2.2f),
+                                colorHex = mo.optInt("colorHex", iconType.defaultColorHex),
+                                showPulseRing = mo.optBoolean("showPulseRing", true)
+                            )
+                        }
+                    },
+                    cutawayCard = s.optJSONObject("cutawayCard")?.let { co ->
+                        val imgPath = co.optString("imagePath", "").ifBlank { return@let null }
+                        CutawayImageCard(
+                            id = co.optString("id", java.util.UUID.randomUUID().toString()),
+                            imagePath = imgPath,
+                            title = co.optString("title", ""),
+                            bodyText = co.optString("bodyText", ""),
+                            startFraction = co.optDouble("startFraction", 0.15).toFloat().coerceIn(0f, 0.85f),
+                            endFraction = co.optDouble("endFraction", 0.85).toFloat().coerceIn(0.15f, 1.0f),
+                            layoutStyle = runCatching {
+                                CutawayLayoutStyle.valueOf(co.optString("layoutStyle", CutawayLayoutStyle.CENTER_CARD.name))
+                            }.getOrDefault(CutawayLayoutStyle.CENTER_CARD)
+                        )
                     }
                 )
             )
@@ -633,6 +769,23 @@ class ProjectStorage(private val context: Context) {
             sfxEnabled = obj.optBoolean("sfxEnabled", true),
             sfxVolume = obj.optDouble("sfxVolume", 0.85).toFloat().coerceIn(0f, 1.5f),
             musicVolume = obj.optDouble("musicVolume", 0.70).toFloat().coerceIn(0f, 1.5f),
+            autoDuckMusic = obj.optBoolean("autoDuckMusic", true),
+            ambientSoundMood = runCatching {
+                AmbientSoundMood.valueOf(obj.optString("ambientSoundMood", AmbientSoundMood.NONE.name))
+            }.getOrDefault(AmbientSoundMood.NONE),
+            showSubtitles = obj.optBoolean("showSubtitles", true),
+            subtitleCues = (obj.optJSONArray("subtitleCues") ?: JSONArray()).let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    val so = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val txt = so.optString("text", "").ifBlank { return@mapNotNull null }
+                    SubtitleCue(
+                        id = so.optString("id", java.util.UUID.randomUUID().toString()),
+                        startMs = so.optLong("startMs", 0L).coerceAtLeast(0L),
+                        endMs = so.optLong("endMs", 1_000L).coerceAtLeast(100L),
+                        text = txt
+                    )
+                }
+            },
             scenes = scenes,
             audioTrack = audioTrack,
             gpsTrack = gpsList,

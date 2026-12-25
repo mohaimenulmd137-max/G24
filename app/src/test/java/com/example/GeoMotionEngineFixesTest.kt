@@ -6,13 +6,18 @@ import com.example.engine.ImageExportResolution
 import com.example.engine.MapCanvasRenderer
 import com.example.engine.MapImageExporter
 import com.example.engine.SoundEffectsEngine
+import com.example.engine.SubtitleAndStoryboardEngine
+import com.example.model.AmbientSoundMood
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.CameraKeyframe
+import com.example.model.CustomPolygonZone
 import com.example.model.DayNightMode
+import com.example.model.DocumentaryIconType
 import com.example.model.DragOverlayTarget
 import com.example.model.HighlightedCountryLayer
 import com.example.model.LaunchPattern
+import com.example.model.MapIconMarker
 import com.example.model.MapLabelFont
 import com.example.model.MapPhotoPin
 import com.example.model.MarchingUnitLayer
@@ -341,7 +346,7 @@ class GeoMotionEngineFixesTest {
         assertEquals(DayNightMode.DAY_TO_NIGHT, stylized.dayNightMode)
         assertEquals(MapLabelFont.HIND_SILIGURI, stylized.labelFont)
         assertEquals(6, MapLabelFont.entries.size)
-        assertEquals(4, WeatherEffect.entries.size)
+        assertEquals(6, WeatherEffect.entries.size)
         assertEquals(5, DayNightMode.entries.size)
     }
 
@@ -435,5 +440,124 @@ class GeoMotionEngineFixesTest {
         val targets = collectAvailableDragTargets(pinScene, showCoordinatesHud = false, showCompass = false)
         assertTrue(targets.contains(DragOverlayTarget.PhotoPin(0, "লালবাগ")))
         assertTrue(targets.any { it is DragOverlayTarget.PhotoPin && it.index == 1 })
+    }
+
+    @Test
+    fun arcticRussiaOfflinePlacesResolveAccurately() {
+        assertTrue(WorldPlaces.searchPlaces("ইয়ামাল", limit = 3).any { it.nameEn.contains("Yamal", ignoreCase = true) })
+        assertTrue(WorldPlaces.searchPlaces("সাইবেরিয়া", limit = 3).any { it.nameEn.contains("Siberia", ignoreCase = true) })
+        assertTrue(WorldPlaces.searchPlaces("আর্কটিক তুন্দ্রা", limit = 3).any { it.nameEn.contains("Arctic Tundra", ignoreCase = true) })
+        assertTrue(WorldPlaces.searchPlaces("সালেখার্ড", limit = 3).any { it.nameEn.contains("Salekhard", ignoreCase = true) })
+        assertTrue(WorldPlaces.searchPlaces("সাবেত্তা", limit = 3).any { it.nameEn.contains("Sabetta", ignoreCase = true) })
+    }
+
+    @Test
+    fun srtParsingPlainSplitAndRussiaYamalStoryboardWork() {
+        val srt = """
+            1
+            00:00:01,000 --> 00:00:04,500
+            এটা হলো রাশিয়া।
+
+            2
+            00:00:05,000 --> 00:00:08,200
+            আর্কটিক তুন্দ্রায় বল্গাহরিণ।
+        """.trimIndent()
+        val parsed = SubtitleAndStoryboardEngine.parseSrt(srt)
+        assertEquals(2, parsed.size)
+        assertEquals(1_000L, parsed[0].startMs)
+        assertEquals(4_500L, parsed[0].endMs)
+        assertEquals("এটা হলো রাশিয়া।", SubtitleAndStoryboardEngine.findActiveCue(parsed, 2_000L)?.text)
+        assertEquals("আর্কটিক তুন্দ্রায় বল্গাহরিণ।", SubtitleAndStoryboardEngine.findActiveCue(parsed, 6_000L)?.text)
+
+        val split = SubtitleAndStoryboardEngine.buildSubtitlesFromPlainText(
+            "প্রথম লাইন। দ্বিতীয় লাইন। তৃতীয় লাইন।",
+            totalDurationMs = 9_000L
+        )
+        assertEquals(3, split.size)
+        assertEquals(0L, split.first().startMs)
+        assertTrue("Expected last cue to end near 9000ms, got ${split.last().endMs}", split.last().endMs in 8_800L..9_000L)
+
+        val storyboard = SubtitleAndStoryboardEngine.generateStoryboardFromScript(
+            rawScript = SubtitleAndStoryboardEngine.SAMPLE_RUSSIA_YAMAL_SCRIPT,
+            currentProject = VideoProject()
+        )
+        assertTrue("Expected multi-scene storyboard, got ${storyboard.scenes.size}", storyboard.scenes.size >= 3)
+        assertTrue("Expected timed Bengali subtitles", storyboard.subtitleCues.size >= 3)
+        assertTrue(
+            "Expected Arctic/Permafrost zone preset",
+            storyboard.scenes.any { it.customZones.isNotEmpty() }
+        )
+        assertTrue(
+            "Expected snow or heatwave weather effect",
+            storyboard.scenes.any { it.weatherEffect == WeatherEffect.SNOW || it.weatherEffect == WeatherEffect.HEATWAVE }
+        )
+        assertTrue(
+            "Expected documentary vector icons",
+            storyboard.scenes.any { it.iconMarkers.isNotEmpty() }
+        )
+        assertTrue(
+            "Expected recommended ambient mood",
+            storyboard.ambientMood != AmbientSoundMood.NONE
+        )
+
+        // Ensure drag targets register both IconMarker and ZoneLabel
+        val zoneScene = AnimationScene(
+            placeName = "Yamal",
+            lat = 70.5,
+            lon = 70.0,
+            customZones = listOf(SubtitleAndStoryboardEngine.russiaPermafrostZonePreset()),
+            iconMarkers = listOf(
+                MapIconMarker(iconType = DocumentaryIconType.BIOHAZARD, label = "অ্যানথ্রাক্স", lat = 70.5, lon = 70.0)
+            )
+        )
+        val targets = collectAvailableDragTargets(zoneScene, showCoordinatesHud = false, showCompass = false)
+        assertTrue(targets.any { it is DragOverlayTarget.IconMarker && it.index == 0 })
+        assertTrue(targets.any { it is DragOverlayTarget.ZoneLabel && it.index == 0 })
+    }
+
+    @Test
+    fun ambientSuspenseSynthesisAndAutoDuckingWork() {
+        val sampleRate = SoundEffectsEngine.SAMPLE_RATE
+        for (mood in listOf(
+            AmbientSoundMood.ARCTIC_WIND,
+            AmbientSoundMood.MYSTERY_DRONE,
+            AmbientSoundMood.TENSION_HEARTBEAT,
+            AmbientSoundMood.STORM_AMBIENCE
+        )) {
+            var maxAbs = 0.0
+            for (i in 0 until sampleRate) {
+                val s = SoundEffectsEngine.synthesizeAmbientSample(mood, i.toLong(), sampleRate)
+                val a = abs(s)
+                if (a > maxAbs) maxAbs = a
+                assertTrue("Ambient sample out of normalized range for $mood: $s", a <= 1.0)
+            }
+            assertTrue("Expected audible ambient signal for $mood, maxAbs=$maxAbs", maxAbs > 0.05)
+        }
+
+        // Verify mixMusicAndSfxChunk with autoDuck=true dampens ambient energy during loud voiceover
+        val loudVoice = ShortArray(2048) { 24_000 }
+        val quietVoice = ShortArray(2048) { 0 }
+        val outLoud = ShortArray(2048)
+        val outQuiet = ShortArray(2048)
+        SoundEffectsEngine.mixMusicAndSfxChunk(
+            musicLoopPcm = loudVoice,
+            musicVolume = 0.8f,
+            events = emptyList(),
+            startSample = 0L,
+            outBuffer = outLoud,
+            ambientMood = AmbientSoundMood.MYSTERY_DRONE,
+            autoDuck = true
+        )
+        SoundEffectsEngine.mixMusicAndSfxChunk(
+            musicLoopPcm = quietVoice,
+            musicVolume = 0.8f,
+            events = emptyList(),
+            startSample = 0L,
+            outBuffer = outQuiet,
+            ambientMood = AmbientSoundMood.MYSTERY_DRONE,
+            autoDuck = true
+        )
+        assertFalse(outLoud.all { it == 0.toShort() })
+        assertFalse(outQuiet.all { it == 0.toShort() })
     }
 }

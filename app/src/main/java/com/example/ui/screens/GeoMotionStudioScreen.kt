@@ -90,6 +90,7 @@ import com.example.ui.components.MapPreviewViewport
 import com.example.ui.components.PlaceSearchSheet
 import com.example.ui.components.ProjectsSheet
 import com.example.ui.components.QuickLocationSearchBar
+import com.example.ui.components.ScriptStoryboardDialog
 import com.example.ui.components.TeachPlaceDialog
 import com.example.ui.components.TimelineEditorPanel
 import com.example.ui.theme.BeatCoral
@@ -154,6 +155,7 @@ fun GeoMotionStudioScreen(
     var showExportOptions by remember { mutableStateOf(false) }
     var showImageExportDialog by remember { mutableStateOf(false) }
     var showTeachDialog by remember { mutableStateOf(false) }
+    var showScriptStoryboardDialog by remember { mutableStateOf(false) }
     var pendingExportConfig by remember { mutableStateOf<Pair<Int, ExportResolution>?>(null) }
     var isListeningVoice by remember { mutableStateOf(false) }
     var pendingMicForVoiceover by remember { mutableStateOf(false) }
@@ -196,6 +198,24 @@ fun GeoMotionStudioScreen(
         photoPinPickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         )
+    }
+
+    val cutawayImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) viewModel.importCutawayImageFromUri(uri)
+    }
+
+    fun launchCutawayImagePicker() {
+        cutawayImagePickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    val srtPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importSrtFromUri(uri)
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -467,7 +487,12 @@ fun GeoMotionStudioScreen(
                                     if (hasLoc) viewModel.locationTracker.startTracking()
                                     else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                                 },
-                                onAddPhotoPinsClick = { launchPhotoPinPicker() }
+                                onAddPhotoPinsClick = { launchPhotoPinPicker() },
+                                onOpenScriptStoryboard = { showScriptStoryboardDialog = true },
+                                onImportSrtClick = {
+                                    srtPickerLauncher.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream"))
+                                },
+                                onPickCutawayImage = { launchCutawayImagePicker() }
                             )
                         }
                     }
@@ -563,7 +588,12 @@ fun GeoMotionStudioScreen(
                                     if (hasLoc) viewModel.locationTracker.startTracking()
                                     else locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                                 },
-                                onAddPhotoPinsClick = { launchPhotoPinPicker() }
+                                onAddPhotoPinsClick = { launchPhotoPinPicker() },
+                                onOpenScriptStoryboard = { showScriptStoryboardDialog = true },
+                                onImportSrtClick = {
+                                    srtPickerLauncher.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream"))
+                                },
+                                onPickCutawayImage = { launchCutawayImagePicker() }
                             )
                         }
                     }
@@ -616,6 +646,13 @@ fun GeoMotionStudioScreen(
                 viewModel.teachCustomRule(phrase, tag)
             },
             onDeleteRule = { viewModel.deleteLearnedRule(it) }
+        )
+    }
+
+    if (showScriptStoryboardDialog) {
+        ScriptStoryboardDialog(
+            onDismiss = { showScriptStoryboardDialog = false },
+            onGenerateStoryboard = { script -> viewModel.applyScriptStoryboard(script) }
         )
     }
 
@@ -993,7 +1030,10 @@ private fun ActiveTabContent(
     onExportBrain: () -> Unit,
     onImportBrain: () -> Unit,
     onStartGps: () -> Unit,
-    onAddPhotoPinsClick: () -> Unit
+    onAddPhotoPinsClick: () -> Unit,
+    onOpenScriptStoryboard: () -> Unit,
+    onImportSrtClick: () -> Unit,
+    onPickCutawayImage: () -> Unit
 ) {
     when (activeTab) {
         StudioTab.AI_BRAIN -> AiBrainPanel(
@@ -1014,7 +1054,8 @@ private fun ActiveTabContent(
             onExportBrain = onExportBrain,
             onImportBrain = onImportBrain,
             onClearMemory = { viewModel.clearLearnedMemory() },
-            onCleanResetProject = { viewModel.resetCleanNewProject() }
+            onCleanResetProject = { viewModel.resetCleanNewProject() },
+            onOpenScriptStoryboard = onOpenScriptStoryboard
         )
         StudioTab.AUDIO_SYNC -> AudioSyncPanel(
             project = project,
@@ -1032,7 +1073,13 @@ private fun ActiveTabContent(
             onSetMusicVolume = { viewModel.setMusicVolume(it) },
             isRecordingVoiceover = isRecordingVoiceover,
             voiceoverElapsedSec = voiceoverElapsedSec,
-            onToggleVoiceoverRecording = onToggleVoiceoverClick
+            onToggleVoiceoverRecording = onToggleVoiceoverClick,
+            onSelectAmbientMood = { viewModel.setAmbientSoundMood(it) },
+            onToggleAutoDuck = { viewModel.toggleAutoDuckMusic() },
+            onToggleSubtitles = { viewModel.toggleShowSubtitles() },
+            onImportSrtClick = onImportSrtClick,
+            onGenerateSubtitlesFromText = { viewModel.generateSubtitlesFromPlainText(it) },
+            onClearSubtitles = { viewModel.clearSubtitles() }
         )
         StudioTab.TIMELINE -> TimelineEditorPanel(
             project = project,
@@ -1068,7 +1115,14 @@ private fun ActiveTabContent(
             onMovePhotoPinOnMap = { viewModel.movePhotoPinOnMap(it) },
             onAnchorPhotoPinToCamera = { scId, pinId -> viewModel.anchorPhotoPinToCamera(scId, pinId) },
             onDeletePhotoPin = { scId, pinId -> viewModel.deletePhotoPin(scId, pinId) },
-            onClearPhotoPins = { viewModel.clearPhotoPins(it) }
+            onClearPhotoPins = { viewModel.clearPhotoPins(it) },
+            onStartDrawZone = { viewModel.startDrawZoneMode() },
+            onUndoLastZonePoint = { viewModel.undoLastZonePoint() },
+            onMoveZoneLabel = { viewModel.moveZoneLabelOnMap(it) },
+            onAddIconMarker = { viewModel.addIconMarker(it) },
+            onMoveIconMarker = { viewModel.moveIconMarkerOnMap(it) },
+            onAnchorIconMarker = { scId, markerId -> viewModel.anchorIconMarkerToCamera(scId, markerId) },
+            onPickCutawayImage = onPickCutawayImage
         )
         StudioTab.LIVE_GPS -> LiveGpsPanel(
             isTracking = isGpsTracking,

@@ -162,10 +162,10 @@ class Mp4VideoExporter(
         val audioTrack = project.audioTrack
         val musicLoopPcm = if (audioTrack != null && File(audioTrack.localFilePath).exists() && project.musicVolume > 0.01f) {
             onProgress(0.14f, "Decoding background audio for mix...")
-            runCatching { decodeAudioToMono44kPcm(audioTrack.localFilePath, minOf(durationMs, 180_000L)) }.getOrNull()
+            runCatching { decodeAudioToMono44kPcm(audioTrack.localFilePath, minOf(durationMs, 900_000L)) }.getOrNull()
         } else null
         val sfxEvents = SoundEffectsEngine.buildTimelineSfxEvents(project)
-        val hasAudio = musicLoopPcm != null || sfxEvents.isNotEmpty()
+        val hasAudio = musicLoopPcm != null || sfxEvents.isNotEmpty() || project.ambientSoundMood != com.example.model.AmbientSoundMood.NONE
 
         var aacEncoder: MediaCodec? = null
         var aacOutputFormat: MediaFormat? = null
@@ -208,7 +208,9 @@ class Mp4VideoExporter(
                                     events = sfxEvents,
                                     startSample = audioSampleCursor,
                                     outBuffer = pcmChunk,
-                                    sampleRate = sampleRate
+                                    sampleRate = sampleRate,
+                                    ambientMood = project.ambientSoundMood,
+                                    autoDuck = project.autoDuckMusic
                                 )
                                 val ordered = buf.order(ByteOrder.LITTLE_ENDIAN)
                                 for (i in 0 until chunkCount) ordered.putShort(pcmChunk[i])
@@ -355,7 +357,9 @@ class Mp4VideoExporter(
                                     events = sfxEvents,
                                     startSample = audioSampleCursor,
                                     outBuffer = pcmChunk,
-                                    sampleRate = sampleRate
+                                    sampleRate = sampleRate,
+                                    ambientMood = project.ambientSoundMood,
+                                    autoDuck = project.autoDuckMusic
                                 )
                                 val ordered = buf.order(ByteOrder.LITTLE_ENDIAN)
                                 for (i in 0 until chunkCount) ordered.putShort(pcmChunk[i])

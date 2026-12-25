@@ -216,7 +216,36 @@ enum class WeatherEffect(val displayName: String, val bengaliName: String) {
     NONE("Clear", "স্বাভাবিক"),
     CLOUDS("Moving Clouds", "চলমান মেঘ"),
     RAIN("Rain", "বৃষ্টি"),
-    STORM("Storm & Rain", "ঝড় ও মেঘ-বৃষ্টি")
+    STORM("Storm & Rain", "ঝড় ও মেঘ-বৃষ্টি"),
+    SNOW("Snowfall", "তুষারপাত"),
+    HEATWAVE("Heatwave", "তাপপ্রবাহ")
+}
+
+enum class AmbientSoundMood(val displayName: String, val bengaliName: String) {
+    NONE("None", "নেই"),
+    ARCTIC_WIND("Arctic Wind", "আর্কটিক ঝড়ো বাতাস"),
+    MYSTERY_DRONE("Mystery Drone", "রহস্যময় ড্রোন"),
+    TENSION_HEARTBEAT("Tension Pulse", "উত্তেজনার হার্টবিট"),
+    STORM_AMBIENCE("Storm Rumble", "মেঘ-বজ্রপাত আবহ")
+}
+
+enum class DocumentaryIconType(val displayName: String, val bengaliName: String, val defaultColorHex: Int) {
+    BIOHAZARD("Biohazard", "অ্যানথ্রাক্স / জীবাণু", 0xFFFF3B30.toInt()),
+    NUCLEAR("Nuclear", "পারমাণবিক", 0xFFFFB300.toInt()),
+    GAS_FLAME("Natural Gas", "প্রাকৃতিক গ্যাস", 0xFF00E5FF.toInt()),
+    THERMOMETER("Heat / Temp", "তাপমাত্রা", 0xFFFF5E3A.toInt()),
+    REINDEER("Reindeer", "বল্গাহরিণ", 0xFF34D399.toInt()),
+    SNOWFLAKE("Permafrost Ice", "বরফ / পার্মাফ্রস্ট", 0xFF7DD3FC.toInt()),
+    WARNING("Danger Alert", "সতর্কতা", 0xFFFACC15.toInt()),
+    LAB_CROSS("Medical / Lab", "চিকিৎসা / গবেষণা", 0xFFFB7185.toInt()),
+    OIL_DROP("Oil Reserve", "তেল ভান্ডার", 0xFFF59E0B.toInt()),
+    SHIELD("Military", "নিরাপত্তা / সেনা", 0xFF60A5FA.toInt())
+}
+
+enum class CutawayLayoutStyle(val displayName: String, val bengaliName: String) {
+    FULL_SCREEN("Full Screen", "পুরো স্ক্রিন"),
+    CENTER_CARD("Center Card", "মাঝখানে কার্ড"),
+    SPLIT_RIGHT("Side Panel", "ডান পাশে স্লাইড")
 }
 
 enum class DayNightMode(val displayName: String, val bengaliName: String) {
@@ -268,6 +297,14 @@ sealed interface DragOverlayTarget {
 
     data class PhotoPin(val index: Int, val pinLabel: String) : DragOverlayTarget {
         override val label: String get() = pinLabel
+    }
+
+    data class IconMarker(val index: Int, val markerLabel: String) : DragOverlayTarget {
+        override val label: String get() = markerLabel
+    }
+
+    data class ZoneLabel(val index: Int, val zoneLabel: String) : DragOverlayTarget {
+        override val label: String get() = zoneLabel
     }
 }
 
@@ -360,6 +397,48 @@ data class MapPhotoPin(
     val borderColorHex: Int = 0xFF00E5FF.toInt(),
     val showLeaderLine: Boolean = true,
     val customAppearFraction: Float? = null
+)
+
+data class CustomPolygonZone(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "Custom Zone",
+    val points: List<RouteWaypoint> = emptyList(),
+    val fillColorHex: Int = 0xFF38BDF8.toInt(),
+    val strokeColorHex: Int = 0xFF00E5FF.toInt(),
+    val fillAlpha: Float = 0.28f,
+    val showLabel: Boolean = true,
+    val labelOffsetX: Float = 0f,
+    val labelOffsetY: Float = 0f
+)
+
+data class MapIconMarker(
+    val id: String = UUID.randomUUID().toString(),
+    val iconType: DocumentaryIconType = DocumentaryIconType.WARNING,
+    val label: String = "",
+    val lat: Double,
+    val lon: Double,
+    val offsetX: Float = 0f,
+    val offsetY: Float = -0.06f,
+    val sizeScale: Float = 1.0f,
+    val colorHex: Int = 0xFFFFB300.toInt(),
+    val showPulseRing: Boolean = true
+)
+
+data class CutawayImageCard(
+    val id: String = UUID.randomUUID().toString(),
+    val imagePath: String,
+    val title: String = "",
+    val bodyText: String = "",
+    val startFraction: Float = 0.15f,
+    val endFraction: Float = 0.85f,
+    val layoutStyle: CutawayLayoutStyle = CutawayLayoutStyle.CENTER_CARD
+)
+
+data class SubtitleCue(
+    val id: String = UUID.randomUUID().toString(),
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
 )
 
 data class AnimationScene(
@@ -470,7 +549,13 @@ data class AnimationScene(
     val cameraKeyframes: List<CameraKeyframe> = emptyList(),
     // Circular Pop-up Photo Pins ("ছোট ছোট গোল ছবি পপ-আপ")
     val photoPins: List<MapPhotoPin> = emptyList(),
-    val photoPinPopOrder: PhotoPinPopOrder = PhotoPinPopOrder.STAGGERED
+    val photoPinPopOrder: PhotoPinPopOrder = PhotoPinPopOrder.STAGGERED,
+    // Custom Shaded Polygon Regions (e.g., Permafrost 65%, Arctic Tundra, Yamal Zone)
+    val customZones: List<CustomPolygonZone> = emptyList(),
+    // Documentary Vector Icon Markers (Biohazard, Nuclear, Gas, Thermometer, Reindeer...)
+    val iconMarkers: List<MapIconMarker> = emptyList(),
+    // Full-Screen / Side-Panel Infographic Image Cutaway Card
+    val cutawayCard: CutawayImageCard? = null
 )
 
 data class GpsPoint(
@@ -517,6 +602,10 @@ data class VideoProject(
     val sfxEnabled: Boolean = true,
     val sfxVolume: Float = 0.85f,
     val musicVolume: Float = 0.70f,
+    val autoDuckMusic: Boolean = true,
+    val ambientSoundMood: AmbientSoundMood = AmbientSoundMood.NONE,
+    val showSubtitles: Boolean = true,
+    val subtitleCues: List<SubtitleCue> = emptyList(),
     val scenes: List<AnimationScene> = emptyList(),
     val audioTrack: AudioTrackInfo? = null,
     val gpsTrack: List<GpsPoint> = emptyList(),
@@ -601,6 +690,14 @@ fun collectAvailableDragTargets(
         if (scene.rangeRing?.showBadge == true) add(DragOverlayTarget.Fixed.RANGE_BADGE)
         scene.photoPins.forEachIndexed { idx, pin ->
             add(DragOverlayTarget.PhotoPin(idx, pin.caption.ifBlank { "Photo ${idx + 1}" }))
+        }
+        scene.iconMarkers.forEachIndexed { idx, marker ->
+            add(DragOverlayTarget.IconMarker(idx, marker.label.ifBlank { marker.iconType.bengaliName }))
+        }
+        scene.customZones.forEachIndexed { idx, zone ->
+            if (zone.showLabel && zone.points.size >= 3) {
+                add(DragOverlayTarget.ZoneLabel(idx, zone.name.ifBlank { "Zone ${idx + 1}" }))
+            }
         }
     }
     if (showCoordinatesHud) add(DragOverlayTarget.Fixed.HUD_BAR)

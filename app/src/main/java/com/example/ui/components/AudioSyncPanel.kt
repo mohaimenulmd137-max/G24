@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.engine.AudioSyncEngine
+import com.example.model.AmbientSoundMood
 import com.example.model.VideoProject
 import com.example.ui.theme.BeatCoral
 import com.example.ui.theme.GpsEmerald
@@ -80,6 +81,12 @@ fun AudioSyncPanel(
     isRecordingVoiceover: Boolean = false,
     voiceoverElapsedSec: Int = 0,
     onToggleVoiceoverRecording: () -> Unit = {},
+    onSelectAmbientMood: (AmbientSoundMood) -> Unit = {},
+    onToggleAutoDuck: () -> Unit = {},
+    onToggleSubtitles: () -> Unit = {},
+    onImportSrtClick: () -> Unit = {},
+    onGenerateSubtitlesFromText: (String) -> Unit = {},
+    onClearSubtitles: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val track = project.audioTrack
@@ -124,7 +131,7 @@ fun AudioSyncPanel(
                                 color = if (isRecordingVoiceover) BeatCoral else GpsEmerald
                             )
                             Text(
-                                text = "সরাসরি কণ্ঠে বর্ণনা রেকর্ড করুন — লাইভ প্রিভিউ ও MP4 ভিডিওতে অটো যুক্ত হবে",
+                                text = "সর্বোচ্চ ১৫ মিনিট সরাসরি কণ্ঠে বর্ণনা রেকর্ড করুন — প্রিভিউ ও MP4-এ অটো যুক্ত হবে",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -470,6 +477,17 @@ fun AudioSyncPanel(
                 )
             }
         }
+
+        // Ambient Suspense Sound Moods, Auto-Ducking & Timed Bengali Subtitles (.SRT / Auto Split)
+        SubtitleAndAmbientAudioSection(
+            project = project,
+            onSelectAmbientMood = onSelectAmbientMood,
+            onToggleAutoDuck = onToggleAutoDuck,
+            onToggleSubtitles = onToggleSubtitles,
+            onImportSrtClick = onImportSrtClick,
+            onGenerateSubtitlesFromText = onGenerateSubtitlesFromText,
+            onClearSubtitles = onClearSubtitles
+        )
 
         // Built-In Offline Beat Tracks
         Text(

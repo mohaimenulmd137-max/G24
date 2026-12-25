@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.AddRoad
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PanTool
@@ -158,6 +159,7 @@ fun MapPreviewViewport(
                             isRecordingMotion -> BeatCoral
                             previewInteractionMode == PreviewInteractionMode.CAMERA -> StrokeSubtle
                             previewInteractionMode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> RouteAmber
+                            previewInteractionMode == PreviewInteractionMode.DRAW_ZONE -> GpsEmerald
                             else -> TelemetryCyan
                         },
                         shape = RoundedCornerShape(16.dp)
@@ -176,7 +178,8 @@ fun MapPreviewViewport(
                                     )
                                 }
                             }
-                            PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> {
+                            PreviewInteractionMode.DRAW_ROAD_WAYPOINTS,
+                            PreviewInteractionMode.DRAW_ZONE -> {
                                 detectTapGestures { offset ->
                                     onMapTap(
                                         offset.x,
@@ -304,7 +307,11 @@ fun MapPreviewViewport(
                         color = StudioObsidian.copy(alpha = 0.86f),
                         border = BorderStroke(
                             1.dp,
-                            if (previewInteractionMode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) RouteAmber else TelemetryCyan
+                            when (previewInteractionMode) {
+                                PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> RouteAmber
+                                PreviewInteractionMode.DRAW_ZONE -> GpsEmerald
+                                else -> TelemetryCyan
+                            }
                         ),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
@@ -312,10 +319,10 @@ fun MapPreviewViewport(
                             .padding(top = 6.dp)
                     ) {
                         Text(
-                            text = if (previewInteractionMode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) {
-                                "Tap map to plot road points • Done -> Camera"
-                            } else {
-                                "Drag screen to move ${dragLabelTarget.label}"
+                            text = when (previewInteractionMode) {
+                                PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> "Tap map to plot road points • Done -> Camera"
+                                PreviewInteractionMode.DRAW_ZONE -> "ম্যাপে ৩+ ট্যাপ করে এলাকা আঁকুন • শেষ হলে Camera"
+                                else -> "Drag screen to move ${dragLabelTarget.label}"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
@@ -468,7 +475,13 @@ fun MapPreviewViewport(
                     val icon = when (mode) {
                         PreviewInteractionMode.CAMERA -> Icons.Default.PanTool
                         PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> Icons.Default.AddRoad
+                        PreviewInteractionMode.DRAW_ZONE -> Icons.Default.Draw
                         PreviewInteractionMode.DRAG_LABEL -> Icons.Default.OpenWith
+                    }
+                    val selColor = when (mode) {
+                        PreviewInteractionMode.DRAW_ROAD_WAYPOINTS -> RouteAmber
+                        PreviewInteractionMode.DRAW_ZONE -> GpsEmerald
+                        else -> TelemetryCyan
                     }
                     FilterChip(
                         selected = previewInteractionMode == mode,
@@ -476,7 +489,7 @@ fun MapPreviewViewport(
                         leadingIcon = { Icon(icon, mode.label, modifier = Modifier.size(14.dp)) },
                         label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = if (mode == PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) RouteAmber else TelemetryCyan,
+                            selectedContainerColor = selColor,
                             selectedLabelColor = StudioObsidian
                         ),
                         modifier = Modifier.height(32.dp).testTag("preview_mode_${mode.name}")

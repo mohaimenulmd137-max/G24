@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.FileDownload
@@ -90,6 +91,7 @@ fun AiBrainPanel(
     onImportBrain: () -> Unit,
     onClearMemory: () -> Unit,
     onCleanResetProject: () -> Unit = {},
+    onOpenScriptStoryboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val quickIdeas = listOf(
@@ -127,6 +129,30 @@ fun AiBrainPanel(
                 text = "In-App Smart Director (Offline Brain)",
                 style = MaterialTheme.typography.titleSmall,
                 color = TelemetryCyan
+            )
+        }
+
+        // Full Documentary Script -> Multi-Scene Storyboard + Subtitles
+        OutlinedButton(
+            onClick = onOpenScriptStoryboard,
+            border = BorderStroke(1.dp, RouteAmber.copy(alpha = 0.8f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("open_script_storyboard_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.AutoStories,
+                contentDescription = "Open full script to documentary storyboard generator",
+                tint = RouteAmber,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "স্ক্রিপ্ট → ডকুমেন্টারি সিন (Auto Storyboard)",
+                style = MaterialTheme.typography.titleSmall,
+                color = RouteAmber
             )
         }
 

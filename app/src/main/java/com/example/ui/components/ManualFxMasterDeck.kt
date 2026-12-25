@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.AnimationScene
 import com.example.model.DayNightMode
+import com.example.model.DocumentaryIconType
 import com.example.model.DragOverlayTarget
 import com.example.model.LaunchPattern
 import com.example.model.MapCalloutOverlay
@@ -85,6 +86,13 @@ fun ManualFxMasterDeck(
     onAnchorPhotoPinToCamera: (pinId: String) -> Unit = {},
     onDeletePhotoPin: (pinId: String) -> Unit = {},
     onClearPhotoPins: () -> Unit = {},
+    onStartDrawZone: () -> Unit = {},
+    onUndoLastZonePoint: () -> Unit = {},
+    onMoveZoneLabel: (DragOverlayTarget.ZoneLabel) -> Unit = {},
+    onAddIconMarker: (DocumentaryIconType) -> Unit = {},
+    onMoveIconMarker: (DragOverlayTarget.IconMarker) -> Unit = {},
+    onAnchorIconMarker: (markerId: String) -> Unit = {},
+    onPickCutawayImage: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(true) }
@@ -518,6 +526,21 @@ fun ManualFxMasterDeck(
 
             HorizontalDivider(color = StrokeSubtle)
 
+            // 4c. Documentary Pro Studio (Zones, 10 Vector Icons, Cutaway B-Roll Image Card)
+            DocumentaryProStudioSection(
+                scene = scene,
+                onUpdateScene = onUpdateScene,
+                onStartDrawZone = onStartDrawZone,
+                onUndoLastZonePoint = onUndoLastZonePoint,
+                onMoveZoneLabel = onMoveZoneLabel,
+                onAddIconMarker = onAddIconMarker,
+                onMoveIconMarker = onMoveIconMarker,
+                onAnchorIconMarker = onAnchorIconMarker,
+                onPickCutawayImage = onPickCutawayImage
+            )
+
+            HorizontalDivider(color = StrokeSubtle)
+
             // 5. Clip Sound VFX Selector right in Manual Studio
             Text("Clip Sound VFX (ক্লিপের সাউন্ড ইফেক্ট)", style = MaterialTheme.typography.labelMedium, color = RouteAmber)
             Row(
@@ -558,7 +581,10 @@ fun ManualFxMasterDeck(
                             startYear = null,
                             endYear = null,
                             hookTitleText = null,
-                            lowerThirdText = null
+                            lowerThirdText = null,
+                            customZones = emptyList(),
+                            iconMarkers = emptyList(),
+                            cutawayCard = null
                         )
                     )
                 },

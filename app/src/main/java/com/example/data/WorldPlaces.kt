@@ -355,7 +355,22 @@ object WorldPlaces {
         PlaceEntry("Aden", "এডেন", "Yemen", 12.7855, 45.0187, 8.0f, "Port", listOf("aden", "port of aden", "এডেন", "এডেন বন্দর", "এডেন উপসাগর", "gulf of aden")),
         PlaceEntry("Samarkand", "সমরকন্দ", "Uzbekistan", 39.6542, 66.9597, 6.8f, "Historic", listOf("samarkand", "সমরকন্দ", "সমরখন্দ")),
         PlaceEntry("Xi'an", "শিয়ান", "China", 34.3416, 108.9398, 6.2f, "Historic", listOf("xian", "xi'an", "changan", "শিয়ান", "শিআন")),
-        PlaceEntry("Calicut", "কালিকট", "India", 11.2588, 75.7804, 7.8f, "Port", listOf("calicut", "kozhikode", "কালিকট", "মালাবার", "malabar"))
+        PlaceEntry("Calicut", "কালিকট", "India", 11.2588, 75.7804, 7.8f, "Port", listOf("calicut", "kozhikode", "কালিকট", "মালাবার", "malabar")),
+
+        // === ARCTIC, SIBERIA & RUSSIAN ENERGY/DOCUMENTARY HOTSPOTS ===
+        PlaceEntry("Yamal Peninsula", "ইয়ামাল উপদ্বীপ", "Russia", 70.2500, 69.8500, 5.4f, "Region", listOf("yamal", "yamal peninsula", "ইয়ামাল", "ইয়ামাল", "ইয়ামাল উপদ্বীপ", "ইয়ামাল উপদ্বীপ")),
+        PlaceEntry("Siberia", "সাইবেরিয়া", "Russia", 63.0000, 99.0000, 3.3f, "Region", listOf("siberia", "সাইবেরিয়া", "সাইবেরিয়া")),
+        PlaceEntry("Arctic Tundra", "আর্কটিক তুন্দ্রা", "Arctic", 71.2000, 82.0000, 3.8f, "Region", listOf("arctic tundra", "tundra", "আর্কটিক তুন্দ্রা", "তুন্দ্রা", "আর্কটিক অঞ্চল", "arctic")),
+        PlaceEntry("Salekhard", "সালেখার্ড", "Russia", 66.5299, 66.6145, 7.8f, "City", listOf("salekhard", "সালেখার্ড", "নেটস", "nenets", "নেনেটস")),
+        PlaceEntry("Sabetta Gas Field", "সাবেত্তা গ্যাসক্ষেত্র", "Russia", 71.2494, 72.0736, 7.8f, "Energy", listOf("sabetta", "yamal lng", "সাবেত্তা", "গ্যাসক্ষেত্র")),
+        PlaceEntry("Bovanenkovo Gas Field", "বোভানেনকোভো গ্যাসক্ষেত্র", "Russia", 70.3667, 68.4167, 7.6f, "Energy", listOf("bovanenkovo", "বোভানেনকোভো", "ইয়ামাল গ্যাস")),
+        PlaceEntry("Kara Sea", "কারা সাগর", "Arctic Ocean", 74.5000, 68.0000, 4.4f, "Sea", listOf("kara sea", "কারা সাগর")),
+        PlaceEntry("Arctic Ocean", "আর্কটিক মহাসাগর", "Global", 82.0000, 75.0000, 2.5f, "Sea", listOf("arctic ocean", "আর্কটিক মহাসাগর", "উত্তর মেরু")),
+        PlaceEntry("Taymyr Peninsula", "তাইমির উপদ্বীপ", "Russia", 73.5000, 98.0000, 4.8f, "Region", listOf("taymyr", "taimyr", "তাইমির", "তাইমির উপদ্বীপ")),
+        PlaceEntry("Norilsk", "নরিলস্ক", "Russia", 69.3558, 88.1893, 7.2f, "City", listOf("norilsk", "নরিলস্ক")),
+        PlaceEntry("Yakutsk", "ইয়াকুতস্ক", "Russia", 62.0355, 129.6755, 6.2f, "City", listOf("yakutsk", "ইয়াকুতস্ক", "ইয়াকুতস্ক", "পার্মাফ্রস্ট")),
+        PlaceEntry("Murmansk", "মুরমানস্ক", "Russia", 68.9585, 33.0827, 7.0f, "Port", listOf("murmansk", "মুরমানস্ক")),
+        PlaceEntry("Novaya Zemlya", "নোভায়া জেমল্যা", "Russia", 74.0000, 56.0000, 5.2f, "Island", listOf("novaya zemlya", "নোভায়া জেমল্যা", "নোভায়া জেমল্যা"))
     )
 
     fun searchPlaces(

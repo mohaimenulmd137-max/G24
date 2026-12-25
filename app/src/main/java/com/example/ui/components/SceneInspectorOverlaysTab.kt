@@ -543,6 +543,14 @@ internal fun SceneTextAndPositionTab(
                         val pin = scene.photoPins.getOrNull(t.index)
                         (pin?.offsetX ?: 0f) to (pin?.offsetY ?: 0f)
                     }
+                    is DragOverlayTarget.IconMarker -> {
+                        val marker = scene.iconMarkers.getOrNull(t.index)
+                        (marker?.offsetX ?: 0f) to (marker?.offsetY ?: 0f)
+                    }
+                    is DragOverlayTarget.ZoneLabel -> {
+                        val zone = scene.customZones.getOrNull(t.index)
+                        (zone?.labelOffsetX ?: 0f) to (zone?.labelOffsetY ?: 0f)
+                    }
                 }
 
                 Row(
@@ -584,6 +592,16 @@ internal fun SceneTextAndPositionTab(
                                 is DragOverlayTarget.PhotoPin -> scene.copy(
                                     photoPins = scene.photoPins.mapIndexed { i, it ->
                                         if (i == t.index) it.copy(offsetX = 0f, offsetY = -0.10f) else it
+                                    }
+                                )
+                                is DragOverlayTarget.IconMarker -> scene.copy(
+                                    iconMarkers = scene.iconMarkers.mapIndexed { i, it ->
+                                        if (i == t.index) it.copy(offsetX = 0f, offsetY = -0.05f) else it
+                                    }
+                                )
+                                is DragOverlayTarget.ZoneLabel -> scene.copy(
+                                    customZones = scene.customZones.mapIndexed { i, it ->
+                                        if (i == t.index) it.copy(labelOffsetX = 0f, labelOffsetY = 0f) else it
                                     }
                                 )
                             }
@@ -628,6 +646,16 @@ internal fun SceneTextAndPositionTab(
                                     if (i == t.index) it.copy(offsetX = nx) else it
                                 }
                             )
+                            is DragOverlayTarget.IconMarker -> scene.copy(
+                                iconMarkers = scene.iconMarkers.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(offsetX = nx) else it
+                                }
+                            )
+                            is DragOverlayTarget.ZoneLabel -> scene.copy(
+                                customZones = scene.customZones.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(labelOffsetX = nx) else it
+                                }
+                            )
                         }
                         onUpdateScene(next)
                     },
@@ -666,6 +694,16 @@ internal fun SceneTextAndPositionTab(
                             is DragOverlayTarget.PhotoPin -> scene.copy(
                                 photoPins = scene.photoPins.mapIndexed { i, it ->
                                     if (i == t.index) it.copy(offsetY = ny) else it
+                                }
+                            )
+                            is DragOverlayTarget.IconMarker -> scene.copy(
+                                iconMarkers = scene.iconMarkers.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(offsetY = ny) else it
+                                }
+                            )
+                            is DragOverlayTarget.ZoneLabel -> scene.copy(
+                                customZones = scene.customZones.mapIndexed { i, it ->
+                                    if (i == t.index) it.copy(labelOffsetY = ny) else it
                                 }
                             )
                         }

@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.AnimationScene
+import com.example.model.DocumentaryIconType
 import com.example.model.DragOverlayTarget
 import com.example.model.RouteStyle
 import com.example.model.SceneType
@@ -94,6 +95,13 @@ fun TimelineEditorPanel(
     onAnchorPhotoPinToCamera: (sceneId: String, pinId: String) -> Unit = { _, _ -> },
     onDeletePhotoPin: (sceneId: String, pinId: String) -> Unit = { _, _ -> },
     onClearPhotoPins: (sceneId: String) -> Unit = {},
+    onStartDrawZone: () -> Unit = {},
+    onUndoLastZonePoint: () -> Unit = {},
+    onMoveZoneLabel: (DragOverlayTarget.ZoneLabel) -> Unit = {},
+    onAddIconMarker: (DocumentaryIconType) -> Unit = {},
+    onMoveIconMarker: (DragOverlayTarget.IconMarker) -> Unit = {},
+    onAnchorIconMarker: (sceneId: String, markerId: String) -> Unit = { _, _ -> },
+    onPickCutawayImage: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val selectedIdx = project.scenes.indexOfFirst { it.id == selectedSceneId }
@@ -295,7 +303,14 @@ fun TimelineEditorPanel(
                         onMovePhotoPinOnMap = onMovePhotoPinOnMap,
                         onAnchorPhotoPinToCamera = { pinId -> onAnchorPhotoPinToCamera(selectedScene.id, pinId) },
                         onDeletePhotoPin = { pinId -> onDeletePhotoPin(selectedScene.id, pinId) },
-                        onClearPhotoPins = { onClearPhotoPins(selectedScene.id) }
+                        onClearPhotoPins = { onClearPhotoPins(selectedScene.id) },
+                        onStartDrawZone = onStartDrawZone,
+                        onUndoLastZonePoint = onUndoLastZonePoint,
+                        onMoveZoneLabel = onMoveZoneLabel,
+                        onAddIconMarker = onAddIconMarker,
+                        onMoveIconMarker = onMoveIconMarker,
+                        onAnchorIconMarker = { markerId -> onAnchorIconMarker(selectedScene.id, markerId) },
+                        onPickCutawayImage = onPickCutawayImage
                     )
 
                     // 5-Tab Full Manual Inspector (Route & Road | Time & Cam | Borders | Text & Pos | Compare)

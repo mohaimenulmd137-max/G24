@@ -3,6 +3,7 @@ package com.example.engine
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import com.example.model.AmbientSoundMood
 import com.example.model.AnimationScene
 import com.example.model.LaunchPattern
 import com.example.model.SceneType
@@ -67,6 +68,9 @@ class SoundEffectsEngine {
     private var cachedEvents: List<SfxEvent> = emptyList()
 
     @Volatile
+    private var cachedAmbientMood: AmbientSoundMood = AmbientSoundMood.NONE
+
+    @Volatile
     private var totalDurationMs: Long = 1_000L
 
     @Volatile
@@ -78,6 +82,7 @@ class SoundEffectsEngine {
     fun updateProject(project: VideoProject) {
         totalDurationMs = project.totalDurationMs.coerceAtLeast(1_000L)
         cachedEvents = buildTimelineSfxEvents(project)
+        cachedAmbientMood = project.ambientSoundMood
     }
 
     fun start(project: VideoProject, positionMs: Long) {
@@ -136,7 +141,8 @@ class SoundEffectsEngine {
                         startSample = startSample,
                         outBuffer = chunk,
                         sampleRate = SAMPLE_RATE,
-                        loopDurationSamples = durSamples
+                        loopDurationSamples = durSamples,
+                        ambientMood = cachedAmbientMood
                     )
                     currentSampleCursor = (startSample + CHUNK_SAMPLES) % durSamples
                     val written = track.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
@@ -496,14 +502,14 @@ class SoundEffectsEngine {
             startSample: Long,
             outBuffer: ShortArray,
             sampleRate: Int = SAMPLE_RATE,
-            loopDurationSamples: Long? = null
+            loopDurationSamples: Long? = null,
+            ambientMood: AmbientSoundMood = AmbientSoundMood.NONE
         ) {
-            if (events.isEmpty()) {
+            if (events.isEmpty() && ambientMood == AmbientSoundMood.NONE) {
                 outBuffer.fill(0)
                 return
             }
             val len = outBuffer.size
-            val windowEndSample = startSample + len
 
             // Collect active events overlapping this chunk
             for (i in 0 until len) {
@@ -514,7 +520,9 @@ class SoundEffectsEngine {
                     absSample
                 }
                 val timeMs = (timelineSample * 1000.0) / sampleRate
-                var mix = 0.0
+                var mix = if (ambientMood != AmbientSoundMood.NONE) {
+                    synthesizeAmbientSample(ambientMood, timelineSample, sampleRate) * 0.50
+                } else 0.0
                 for (eIdx in events.indices) {
                     val ev = events[eIdx]
                     val dtMs = timeMs - ev.timeMs
@@ -526,12 +534,54 @@ class SoundEffectsEngine {
                 val clipped = tanh(mix * 0.92) * 32000.0
                 outBuffer[i] = clipped.toInt().coerceIn(-32767, 32767).toShort()
             }
-            @Suppress("UNUSED_VARIABLE")
-            val unusedEnd = windowEndSample
         }
 
         /**
-         * Mixes background music PCM (scaled by [musicVolume]) with procedural SFX [events] cleanly.
+         * Renders synthesized ambient soundscape (Arctic wind, mystery drone, tension heartbeat, storm).
+         */
+        fun synthesizeAmbientSample(mood: AmbientSoundMood, sampleIndex: Long, sampleRate: Int): Double {
+            if (mood == AmbientSoundMood.NONE) return 0.0
+            val t = sampleIndex.toDouble() / sampleRate.toDouble()
+            return when (mood) {
+                AmbientSoundMood.NONE -> 0.0
+                AmbientSoundMood.ARCTIC_WIND -> {
+                    val gust = 0.52 + 0.48 * sin(2.0 * PI * 0.14 * t) * sin(2.0 * PI * 0.055 * t + 0.9)
+                    val n1 = deterministicNoise(sampleIndex, 91)
+                    val n2 = deterministicNoise(sampleIndex - 1, 91)
+                    val smoothNoise = (n1 + n2) * 0.5
+                    val whistle = sin(2.0 * PI * (310.0 + 70.0 * sin(2.0 * PI * 0.19 * t)) * t) * 0.06
+                    (smoothNoise * 0.22 + whistle) * gust
+                }
+                AmbientSoundMood.MYSTERY_DRONE -> {
+                    val lfo = 0.72 + 0.28 * sin(2.0 * PI * 0.12 * t)
+                    val sub = sin(2.0 * PI * 55.0 * t) * 0.24
+                    val fifth = sin(2.0 * PI * 82.4 * t + sin(2.0 * PI * 0.09 * t) * 0.4) * 0.14
+                    val darkPad = sin(2.0 * PI * 110.0 * t) * 0.06 * (0.5 + 0.5 * sin(2.0 * PI * 0.07 * t))
+                    (sub + fifth + darkPad) * lfo
+                }
+                AmbientSoundMood.TENSION_HEARTBEAT -> {
+                    val beatPeriod = 0.88
+                    val phase = t % beatPeriod
+                    val lub = if (phase < 0.16) sin(2.0 * PI * 52.0 * phase) * exp(-phase * 18.0) * 0.48 else 0.0
+                    val dub = if (phase in 0.22..0.38) {
+                        val dp = phase - 0.22
+                        sin(2.0 * PI * 46.0 * dp) * exp(-dp * 22.0) * 0.34
+                    } else 0.0
+                    val drone = sin(2.0 * PI * 64.0 * t) * 0.08
+                    lub + dub + drone
+                }
+                AmbientSoundMood.STORM_AMBIENCE -> {
+                    val rumbleLfo = 0.5 + 0.5 * sin(2.0 * PI * 0.11 * t)
+                    val rainHiss = deterministicNoise(sampleIndex, 37) * 0.12
+                    val thunder = sin(2.0 * PI * 42.0 * t + rainHiss * 0.6) * 0.18 * rumbleLfo
+                    rainHiss + thunder
+                }
+            }
+        }
+
+        /**
+         * Mixes background music/voiceover PCM with procedural SFX [events], optional ambient mood,
+         * and gentle automatic ducking when speech/music peaks are present.
          */
         fun mixMusicAndSfxChunk(
             musicLoopPcm: ShortArray?,
@@ -539,7 +589,9 @@ class SoundEffectsEngine {
             events: List<SfxEvent>,
             startSample: Long,
             outBuffer: ShortArray,
-            sampleRate: Int = SAMPLE_RATE
+            sampleRate: Int = SAMPLE_RATE,
+            ambientMood: AmbientSoundMood = AmbientSoundMood.NONE,
+            autoDuck: Boolean = false
         ) {
             val len = outBuffer.size
             val sfxTemp = if (events.isNotEmpty()) ShortArray(len) else null
@@ -548,12 +600,28 @@ class SoundEffectsEngine {
             }
             val mVol = musicVolume.coerceIn(0f, 1.5f).toDouble()
             val mLen = musicLoopPcm?.size ?: 0
+            // Measure rough speech/audio energy in this chunk for smooth auto-ducking of ambience & SFX
+            var speechEnergy = 0.0
+            if (autoDuck && musicLoopPcm != null && mLen > 0) {
+                val stride = maxOf(1, len / 64)
+                var count = 0
+                var idx = 0
+                while (idx < len) {
+                    speechEnergy += abs(musicLoopPcm[((startSample + idx) % mLen).toInt()] / 32768.0)
+                    count++
+                    idx += stride
+                }
+                speechEnergy = if (count > 0) speechEnergy / count else 0.0
+            }
+            val duckFactor = if (autoDuck && speechEnergy > 0.08) 0.42 else 1.0
+
             for (i in 0 until len) {
                 val musicSample = if (musicLoopPcm != null && mLen > 0 && mVol > 0.001) {
                     (musicLoopPcm[((startSample + i) % mLen).toInt()] / 32768.0) * mVol
                 } else 0.0
-                val sfxSample = if (sfxTemp != null) sfxTemp[i] / 32768.0 else 0.0
-                val combined = tanh((musicSample + sfxSample) * 0.95) * 32760.0
+                val sfxSample = if (sfxTemp != null) (sfxTemp[i] / 32768.0) * (if (autoDuck && speechEnergy > 0.08) 0.68 else 1.0) else 0.0
+                val ambientSample = synthesizeAmbientSample(ambientMood, startSample + i, sampleRate) * 0.55 * duckFactor
+                val combined = tanh((musicSample + sfxSample + ambientSample) * 0.95) * 32760.0
                 outBuffer[i] = combined.toInt().coerceIn(-32767, 32767).toShort()
             }
         }

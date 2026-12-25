@@ -29,14 +29,20 @@ import com.example.engine.MapCanvasRenderer
 import com.example.engine.MapImageExporter
 import com.example.engine.RealMapTileEngine
 import com.example.engine.SoundEffectsEngine
+import com.example.engine.SubtitleAndStoryboardEngine
+import com.example.model.AmbientSoundMood
 import com.example.model.AnimationScene
 import com.example.model.AspectRatioPreset
 import com.example.model.CameraKeyframe
+import com.example.model.CustomPolygonZone
+import com.example.model.CutawayImageCard
 import com.example.model.DecisionReport
+import com.example.model.DocumentaryIconType
 import com.example.model.DragOverlayTarget
 import com.example.model.ExportResolution
 import com.example.model.ExportUiState
 import com.example.model.HighlightedCountryLayer
+import com.example.model.MapIconMarker
 import com.example.model.MapPhotoPin
 import com.example.model.MapStyle
 import com.example.model.MarkerStyle
@@ -80,6 +86,7 @@ enum class StudioTab(val label: String, val subLabel: String) {
 enum class PreviewInteractionMode(val label: String, val labelBn: String) {
     CAMERA("Camera", "ক্যামেরা"),
     DRAW_ROAD_WAYPOINTS("Draw Road", "রাস্তা আঁকুন"),
+    DRAW_ZONE("Draw Zone", "এলাকা আঁকুন"),
     DRAG_LABEL("Drag Text", "লেখা সরান")
 }
 
@@ -848,7 +855,8 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onMapTapAt(tapX: Float, tapY: Float, viewportWidth: Float, viewportHeight: Float) {
-        if (_previewInteractionMode.value != PreviewInteractionMode.DRAW_ROAD_WAYPOINTS) return
+        val mode = _previewInteractionMode.value
+        if (mode != PreviewInteractionMode.DRAW_ROAD_WAYPOINTS && mode != PreviewInteractionMode.DRAW_ZONE) return
         val latLon = renderer.screenToLatLon(
             project = _project.value,
             timeMs = _currentTimeMs.value,
@@ -862,6 +870,34 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
         if (scenes.isEmpty()) return
         val scene = scenes.firstOrNull { it.id == _selectedSceneId.value } ?: scenes.first()
         val sceneIdx = scenes.indexOfFirst { it.id == scene.id }
+
+        if (mode == PreviewInteractionMode.DRAW_ZONE) {
+            val pt = RouteWaypoint(
+                name = "Z${(scene.customZones.lastOrNull()?.points?.size ?: 0) + 1}",
+                lat = latLon.first,
+                lon = latLon.second
+            )
+            val nextZones = if (scene.customZones.isEmpty()) {
+                listOf(
+                    CustomPolygonZone(
+                        name = "নতুন এলাকা",
+                        points = listOf(pt)
+                    )
+                )
+            } else {
+                scene.customZones.dropLast(1) + scene.customZones.last().let { last ->
+                    last.copy(points = last.points + pt)
+                }
+            }
+            val ptCount = nextZones.last().points.size
+            updateScene(scene.copy(customZones = nextZones))
+            _statusToast.value = if (ptCount < 3) {
+                "জোনের পয়েন্ট #$ptCount যুক্ত হয়েছে — আরও ${3 - ptCount}টি ট্যাপ করুন"
+            } else {
+                "জোনের পয়েন্ট #$ptCount যুক্ত হয়েছে (মোট এলাকা তৈরি!)"
+            }
+            return
+        }
 
         if (sceneIdx == 0 && scene.originLat == null) {
             updateScene(
@@ -991,6 +1027,28 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                     offsetY = (cur.offsetY + ndy).coerceIn(-0.85f, 0.85f)
                 )
                 scene.copy(photoPins = list)
+            }
+            is DragOverlayTarget.IconMarker -> {
+                val list = scene.iconMarkers.toMutableList()
+                val idx = target.index
+                if (idx !in list.indices) return
+                val cur = list[idx]
+                list[idx] = cur.copy(
+                    offsetX = (cur.offsetX + ndx).coerceIn(-0.85f, 0.85f),
+                    offsetY = (cur.offsetY + ndy).coerceIn(-0.85f, 0.85f)
+                )
+                scene.copy(iconMarkers = list)
+            }
+            is DragOverlayTarget.ZoneLabel -> {
+                val list = scene.customZones.toMutableList()
+                val idx = target.index
+                if (idx !in list.indices) return
+                val cur = list[idx]
+                list[idx] = cur.copy(
+                    labelOffsetX = (cur.labelOffsetX + ndx).coerceIn(-0.85f, 0.85f),
+                    labelOffsetY = (cur.labelOffsetY + ndy).coerceIn(-0.85f, 0.85f)
+                )
+                scene.copy(customZones = list)
             }
         }
         if (overlayDragSnapshotPending) {
@@ -1723,7 +1781,7 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
                     _voiceoverElapsedSec.value = elapsedSec
-                    if (elapsedSec >= 300) {
+                    if (elapsedSec >= 900) {
                         voiceoverStopSignal = true
                     }
                 }
@@ -2047,6 +2105,216 @@ class GeoMotionViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } ?: 0f
         }.getOrDefault(0f)
+    }
+
+    // ---------------- Documentary Studio Controls (Zones, Icons, Cutaways, Script, Subtitles, Ambient Audio) ----------------
+
+    fun startDrawZoneMode() {
+        val scene = _project.value.scenes.firstOrNull { it.id == _selectedSceneId.value }
+            ?: _project.value.scenes.firstOrNull()
+        if (scene != null && scene.customZones.isNotEmpty() && scene.customZones.last().points.size >= 3) {
+            updateScene(scene.copy(customZones = scene.customZones + CustomPolygonZone(name = "এলাকা ${scene.customZones.size + 1}")))
+        }
+        _previewInteractionMode.value = PreviewInteractionMode.DRAW_ZONE
+        _statusToast.value = "ম্যাপে ৩+ জায়গায় ট্যাপ করে এলাকা আঁকুন — শেষ হলে Camera চাপুন।"
+    }
+
+    fun undoLastZonePoint() {
+        val scene = _project.value.scenes.firstOrNull { it.id == _selectedSceneId.value } ?: return
+        if (scene.customZones.isEmpty()) return
+        val last = scene.customZones.last()
+        val nextZones = if (last.points.size <= 1) {
+            scene.customZones.dropLast(1)
+        } else {
+            scene.customZones.dropLast(1) + last.copy(points = last.points.dropLast(1))
+        }
+        updateScene(scene.copy(customZones = nextZones))
+        _statusToast.value = "জোনের শেষ পয়েন্ট সরানো হয়েছে।"
+    }
+
+    fun moveZoneLabelOnMap(target: DragOverlayTarget.ZoneLabel) {
+        _previewInteractionMode.value = PreviewInteractionMode.DRAG_LABEL
+        _dragLabelTarget.value = target
+        _statusToast.value = "আঙুল দিয়ে '${target.label}' লেবেল ম্যাপে সরান!"
+    }
+
+    fun addIconMarker(iconType: DocumentaryIconType) {
+        val scene = _project.value.scenes.firstOrNull { it.id == _selectedSceneId.value }
+            ?: _project.value.scenes.firstOrNull()
+            ?: return
+        val (camLat, camLon) = currentCameraCoordinates()
+        val anchorLat = if (_manualCamera.value != null) camLat else scene.lat
+        val anchorLon = if (_manualCamera.value != null) camLon else scene.lon
+        val idx = scene.iconMarkers.size
+        val ox = ((idx % 3) - 1) * 0.14f
+        val oy = -0.06f - (idx / 3) * 0.12f
+        val marker = MapIconMarker(
+            iconType = iconType,
+            label = iconType.bengaliName,
+            lat = anchorLat,
+            lon = anchorLon,
+            offsetX = ox.coerceIn(-0.42f, 0.42f),
+            offsetY = oy.coerceIn(-0.38f, 0.25f)
+        )
+        val nextList = scene.iconMarkers + marker
+        updateScene(scene.copy(iconMarkers = nextList))
+        _dragLabelTarget.value = DragOverlayTarget.IconMarker(nextList.lastIndex, marker.label)
+        _statusToast.value = "${iconType.bengaliName} আইকন যুক্ত হয়েছে! 'Drag Text' দিয়ে সরান।"
+    }
+
+    fun moveIconMarkerOnMap(target: DragOverlayTarget.IconMarker) {
+        _previewInteractionMode.value = PreviewInteractionMode.DRAG_LABEL
+        _dragLabelTarget.value = target
+        _statusToast.value = "আঙুল দিয়ে '${target.label}' আইকন ম্যাপে সরান!"
+    }
+
+    fun anchorIconMarkerToCamera(sceneId: String, markerId: String) {
+        val scene = _project.value.scenes.firstOrNull { it.id == sceneId } ?: return
+        val (camLat, camLon) = currentCameraCoordinates()
+        val nextMarkers = scene.iconMarkers.map { marker ->
+            if (marker.id == markerId) {
+                marker.copy(lat = camLat, lon = camLon, offsetX = 0f, offsetY = -0.05f)
+            } else marker
+        }
+        updateScene(scene.copy(iconMarkers = nextMarkers))
+        _statusToast.value = "আইকন বর্তমান ক্যামেরার স্থানে পিন করা হয়েছে!"
+    }
+
+    fun importCutawayImageFromUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                val dir = File(app.filesDir, "cutaways").apply { mkdirs() }
+                copyAndDownscalePhotoPin(app, uri, dir, maxDim = 1080)
+            }
+            if (savedPath == null) {
+                _statusToast.value = "কাটঅ্যাওয়ে ছবিটি পড়া যায়নি, অন্য ছবি নির্বাচন করুন।"
+                return@launch
+            }
+            val scene = _project.value.scenes.firstOrNull { it.id == _selectedSceneId.value }
+                ?: _project.value.scenes.firstOrNull()
+                ?: return@launch
+            val existing = scene.cutawayCard
+            val card = (existing ?: CutawayImageCard(
+                imagePath = savedPath,
+                title = scene.placeName,
+                bodyText = ""
+            )).copy(imagePath = savedPath)
+            updateScene(scene.copy(cutawayCard = card))
+            _statusToast.value = "কাটঅ্যাওয়ে / বি-রোল ছবি যুক্ত হয়েছে!"
+        }
+    }
+
+    fun applyScriptStoryboard(rawScript: String) {
+        val result = SubtitleAndStoryboardEngine.generateStoryboardFromScript(
+            rawScript = rawScript,
+            currentProject = _project.value
+        )
+        if (result.scenes.isEmpty()) {
+            _statusToast.value = "স্ক্রিপ্ট থেকে কোনো সিন তৈরি করা যায়নি — আরও বিস্তারিত লিখুন।"
+            return
+        }
+        pausePlayback()
+        pushUndoSnapshot(_project.value)
+        _project.value = _project.value.copy(
+            title = result.projectTitle,
+            scenes = result.scenes,
+            subtitleCues = result.subtitleCues,
+            showSubtitles = result.subtitleCues.isNotEmpty(),
+            ambientSoundMood = result.ambientMood,
+            autoDuckMusic = true,
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        _selectedSceneId.value = result.scenes.first().id
+        _currentTimeMs.value = 0L
+        _manualCamera.value = null
+        _activeTab.value = StudioTab.TIMELINE
+        persistCurrentProject()
+        _statusToast.value = "${result.scenes.size}টি ডকুমেন্টারি সিন ও ${result.subtitleCues.size}টি বাংলা সাবটাইটেল তৈরি হয়েছে!"
+    }
+
+    fun setAmbientSoundMood(mood: AmbientSoundMood) {
+        pushUndoSnapshot(_project.value)
+        _project.value = _project.value.copy(
+            ambientSoundMood = mood,
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        persistCurrentProject()
+        _statusToast.value = "অ্যাম্বিয়েন্ট সাউন্ড: ${mood.bengaliName}"
+    }
+
+    fun toggleAutoDuckMusic() {
+        pushUndoSnapshot(_project.value)
+        val next = !_project.value.autoDuckMusic
+        _project.value = _project.value.copy(
+            autoDuckMusic = next,
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        persistCurrentProject()
+    }
+
+    fun toggleShowSubtitles() {
+        pushUndoSnapshot(_project.value)
+        val next = !_project.value.showSubtitles
+        _project.value = _project.value.copy(
+            showSubtitles = next,
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        persistCurrentProject()
+    }
+
+    fun importSrtFromUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val cues = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    SubtitleAndStoryboardEngine.parseSrt(text)
+                }.getOrDefault(emptyList())
+            }
+            if (cues.isEmpty()) {
+                _statusToast.value = "SRT ফাইলে কোনো বৈধ সাবটাইটেল পাওয়া যায়নি।"
+                return@launch
+            }
+            pushUndoSnapshot(_project.value)
+            _project.value = _project.value.copy(
+                subtitleCues = cues,
+                showSubtitles = true,
+                lastModifiedMs = System.currentTimeMillis()
+            )
+            persistCurrentProject()
+            _statusToast.value = "${cues.size}টি বাংলা সাবটাইটেল ইমপোর্ট হয়েছে!"
+        }
+    }
+
+    fun generateSubtitlesFromPlainText(rawText: String) {
+        val cues = SubtitleAndStoryboardEngine.buildSubtitlesFromPlainText(
+            rawText = rawText,
+            totalDurationMs = _project.value.totalDurationMs
+        )
+        if (cues.isEmpty()) {
+            _statusToast.value = "সাবটাইটেল তৈরির জন্য অন্তত একটি লাইন লিখুন।"
+            return
+        }
+        pushUndoSnapshot(_project.value)
+        _project.value = _project.value.copy(
+            subtitleCues = cues,
+            showSubtitles = true,
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        persistCurrentProject()
+        _statusToast.value = "${cues.size}টি সাবটাইটেল লাইন টাইমলাইনে ভাগ করা হয়েছে!"
+    }
+
+    fun clearSubtitles() {
+        if (_project.value.subtitleCues.isEmpty()) return
+        pushUndoSnapshot(_project.value)
+        _project.value = _project.value.copy(
+            subtitleCues = emptyList(),
+            lastModifiedMs = System.currentTimeMillis()
+        )
+        persistCurrentProject()
+        _statusToast.value = "সব সাবটাইটেল মুছে ফেলা হয়েছে।"
     }
 
     private fun persistCurrentProject() {
